@@ -1003,7 +1003,7 @@ const st = {
   showInactive: false,
   ready: false,
   drawNumTeams: 3,
-  drawMode: 'variety', // 'variety' (🔀 equilibrado e variado), 'balanced' (⚖️ equilibrado) ou 'random' (🎲 aleatório)
+  drawMode: 'balanced', // 'balanced' (⚖️ equilibrado, que também varia os times) ou 'random' (🎲 aleatório)
   drawExtras: [],
   drawAbsent: [],
   drawResult: null,
@@ -6378,10 +6378,10 @@ function balancedDraw(players, n) {
   return {teams, sums: sums.map(x => x / 100)};
 }
 
-/* ── Sorteio "equilibrado e variado" (pedido do dono em 30/11/2026: "os times estão ficando pouco variados") ─────────────────────────────────────────────
-   O ⚖️ Equilibrado só tem sorte entre jogadores de nota IGUAL; o resto é uma conta (guloso + trocas que melhoram o equilíbrio): com os mesmos presentes e as mesmas notas sai quase sempre a
-   mesma divisão, e os mesmos jogadores se repetem nos mesmos times de uma pelada para a outra. O 🔀 Equilibrado e variado parte desse sorteio equilibrado e vai TROCANDO jogadores entre os
-   times, mas SÓ enquanto a diferença entre a média do melhor e a do pior time fica dentro de uma FOLGA (DRAW_FOLGA_NOTA = 0,25 nota além do melhor equilíbrio possível), preferindo juntar
+/* ── Sorteio "equilibrado e variado" (pedido do dono em 30/11/2026: "os times estão ficando pouco variados"; depois ele disse que o ⚖️ Equilibrado já pode ser o variado) ──────────────
+   O sorteio equilibrado de antes (balancedDraw) só tem sorte entre jogadores de nota IGUAL; o resto é uma conta (guloso + trocas que melhoram o equilíbrio): com os mesmos presentes e as
+   mesmas notas sai quase sempre a mesma divisão, e os mesmos jogadores se repetem nos mesmos times de uma pelada para a outra. O ⚖️ Equilibrado de hoje (varietyDraw) parte desse sorteio e vai
+   TROCANDO jogadores entre os times, mas SÓ enquanto a diferença entre a média do melhor e a do pior time fica dentro de uma FOLGA (DRAW_FOLGA_NOTA = 0,25 nota além do melhor equilíbrio possível), preferindo juntar
    quem NÃO jogou junto nas últimas peladas (DRAW_PELADAS = 4: a mais recente pesa 1, a anterior 0,7, depois 0,49 e 0,34) e, entre divisões igualmente variadas, a mais equilibrada
    (DRAW_PESO_EQUILIBRIO). A memória vem dos elencos gravados (teamRosters) dos campeonatos concluídos ou em andamento (os abandonados não contam, e sem elenco não há memória: aí a
    variedade vem só da sorte dentro da folga). Goleiro só troca com goleiro e o tamanho de cada time NÃO muda. A busca é uma "têmpera" (no começo aceita piorar um pouco e vai esfriando),
@@ -6461,14 +6461,13 @@ function varietyStats(teams, history = drawHistory()) {
   for (const t of teams) for (const k of drawTeamPairs(t.map(p => playerKey(p.name || '')))) { pares++; if (seen.has(k)) juntas++; if (last.has(k)) naUltima++; }
   return { pares, juntas, naUltima, peladas: history.length };
 }
-// Os 3 jeitos de sortear (o primeiro vem marcado) e a frase que explica cada um embaixo dos botões.
-const DRAW_MODES = [['variety', '🔀 Equilibrado e variado'], ['balanced', '⚖️ Equilibrado'], ['random', '🎲 Aleatório']];
+// Os 2 jeitos de sortear (o primeiro vem marcado) e a frase que explica cada um embaixo dos botões. O ⚖️ Equilibrado já é o equilibrado E variado.
+const DRAW_MODES = [['balanced', '⚖️ Equilibrado'], ['random', '🎲 Aleatório']];
 const DRAW_MODE_HELP = {
-  variety: 'Times equilibrados, trocando as duplas que já jogaram juntas nas últimas peladas. Tocar em Sortear de novo costuma dar outra divisão.',
-  balanced: 'O melhor equilíbrio possível. Com os mesmos jogadores, tende a repetir os mesmos times.',
+  balanced: 'Times equilibrados, trocando as duplas que já jogaram juntas nas últimas peladas. Tocar em Sortear de novo costuma dar outra divisão.',
   random: 'Sorte pura: não se preocupa com o equilíbrio.',
 };
-const drawModeOf = m => (m === 'random' || m === 'balanced' ? m : 'variety');
+const drawModeOf = m => (m === 'random' ? 'random' : 'balanced');
 // As linhas embaixo do título do resultado: a diferença de nível entre o melhor e o pior time e quantas duplas já jogaram juntas nas últimas peladas.
 function drawVarietyLine(r) {
   if (!r) return '';
@@ -6479,7 +6478,7 @@ function drawVarietyLine(r) {
   if (v && v.pares > 0) {
     const quando = v.peladas === 1 ? 'na última pelada' : `nas últimas ${v.peladas} peladas`;
     linhas.push(`🔀 <strong style="color:var(--text2)">${v.juntas}</strong> de ${v.pares} duplas já jogaram juntas ${quando}${v.peladas > 1 && v.naUltima ? ` (${v.naUltima} na última)` : ''}`);
-  } else if (!v && r.mode === 'variety') {
+  } else if (!v && r.mode === 'balanced') {
     linhas.push('🔀 Ainda não há times de peladas anteriores gravados: aqui a variedade vem só da sorte.');
   }
   return linhas.length ? `<div style="font-size:11px;color:var(--text3);line-height:1.6;margin:-4px 0 10px">${linhas.join('<br>')}</div>` : '';
@@ -6580,9 +6579,7 @@ function runBalancedDraw() {
   }
   const mode = drawModeOf(st.drawMode);
   const history = drawHistory();
-  const r = mode === 'random' ? randomDraw(allPresent, st.drawNumTeams)
-    : mode === 'balanced' ? balancedDraw(allPresent, st.drawNumTeams)
-    : varietyDraw(allPresent, st.drawNumTeams, history);
+  const r = mode === 'random' ? randomDraw(allPresent, st.drawNumTeams) : varietyDraw(allPresent, st.drawNumTeams, history);
   // além dos times: o modo, quantas duplas já jogaram juntas nas últimas peladas e a diferença de nível entre o melhor e o pior time (a tela mostra os dois números)
   st.drawResult = { ...r, mode, variety: varietyStats(r.teams, history), balance: drawBalance(r.teams) };
   st.drawTeamColors = new Array(st.drawNumTeams).fill('');

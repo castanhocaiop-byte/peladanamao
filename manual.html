@@ -1238,7 +1238,7 @@ p strong {
 
       <h3>Sorteio de times — equilíbrio por média</h3>
       <p>A aba <strong>Novo</strong> tem dois botões no topo — <strong>⚖️ Sortear Times</strong> e <strong>✋ Montar Manualmente</strong> — que alternam o conteúdo do mesmo card; o sorteio vem selecionado por padrão. Um só existe quando há jogador elegível para sortear; sem nenhum, a aba mostra direto a montagem manual.</p>
-      <p>O sorteio distribui os jogadores presentes nos times usando um algoritmo que minimiza a diferença de <strong>média das notas</strong> (de 1 a 10 por jogador) entre equipes, não a diferença total. Isso evita que um time fique desequilibrado por ter mais jogadores que outro. A nota de cada jogador é a que vale no momento: a do admin ou, com a opção <strong>⭐ Estrelas pela média do grupo</strong> ligada, a média das notas do grupo, em número exato (seção 14). Esse é o jeito <strong>⚖️ Equilibrado</strong>; o sorteio vem marcado em <strong>🔀 Equilibrado e variado</strong>, que também evita repetir os times das últimas peladas (veja <a href="#sorteio-variado">Sorteio equilibrado e variado</a>).</p>
+      <p>O sorteio distribui os jogadores presentes nos times usando um algoritmo que minimiza a diferença de <strong>média das notas</strong> (de 1 a 10 por jogador) entre equipes, não a diferença total. Isso evita que um time fique desequilibrado por ter mais jogadores que outro. A nota de cada jogador é a que vale no momento: a do admin ou, com a opção <strong>⭐ Estrelas pela média do grupo</strong> ligada, a média das notas do grupo, em número exato (seção 14). Esse é o ponto de partida do <strong>⚖️ Equilibrado</strong>, que depois ainda troca jogadores para não repetir os times das últimas peladas, sem sair de uma folga de equilíbrio (veja <a href="#sorteio-variado">Sorteio equilibrado e variado</a>).</p>
 
       <table class="data-table">
         <thead><tr><th>Regra</th><th>Detalhe</th></tr></thead>
@@ -1268,17 +1268,13 @@ p strong {
       </div>
 
       <h3 id="sorteio-variado">Sorteio equilibrado e variado</h3>
-      <p>Quando quase os mesmos jogadores vêm toda semana, sortear só pelo equilíbrio tende a montar quase os mesmos times. Por isso o sorteio tem <strong>3 jeitos</strong>, escolhidos nos botões do alto da tela de sorteio (a frase embaixo dos botões explica o que está marcado):</p>
+      <p>Quando quase os mesmos jogadores vêm toda semana, sortear só pelo equilíbrio tende a montar quase os mesmos times. Por isso o <strong>⚖️ Equilibrado</strong> não só equilibra os times: ele também <strong>varia</strong>. O sorteio tem <strong>2 jeitos</strong>, escolhidos nos botões do alto da tela de sorteio (a frase embaixo dos botões explica o que está marcado):</p>
       <table class="data-table">
         <thead><tr><th>Jeito</th><th>Como sorteia</th></tr></thead>
         <tbody>
           <tr>
-            <td>🔀 Equilibrado e variado <span class="tag green">já vem marcado</span></td>
-            <td>Parte do sorteio equilibrado e <strong>troca jogadores entre os times</strong>, só enquanto a diferença de nível entre o melhor e o pior time fica dentro de uma <strong>folga de 0,25 nota</strong> (na média do time, na escala de 1 a 10) além do melhor equilíbrio possível. Entre as trocas possíveis, prefere juntar quem <strong>não jogou junto nas últimas 4 peladas</strong> (a mais recente pesa mais) e, entre divisões igualmente variadas, a mais equilibrada. <strong>Tocar em Sortear de novo costuma dar outra divisão</strong> (o ⚖️ Equilibrado repete a mesma).</td>
-          </tr>
-          <tr>
-            <td>⚖️ Equilibrado</td>
-            <td>O sorteio de sempre: o melhor equilíbrio possível. Só tem sorte entre jogadores de nota igual; com os mesmos jogadores e as mesmas notas tende a repetir os mesmos times.</td>
+            <td>⚖️ Equilibrado <span class="tag green">já vem marcado</span></td>
+            <td>Parte do sorteio equilibrado e <strong>troca jogadores entre os times</strong>, só enquanto a diferença de nível entre o melhor e o pior time fica dentro de uma <strong>folga de 0,25 nota</strong> (na média do time, na escala de 1 a 10) além do melhor equilíbrio possível. Entre as trocas possíveis, prefere juntar quem <strong>não jogou junto nas últimas 4 peladas</strong> (a mais recente pesa mais) e, entre divisões igualmente variadas, a mais equilibrada. <strong>Tocar em Sortear de novo costuma dar outra divisão.</strong></td>
           </tr>
           <tr>
             <td>🎲 Aleatório</td>
@@ -1286,7 +1282,7 @@ p strong {
           </tr>
         </tbody>
       </table>
-      <p><strong>O que aparece embaixo do título do resultado.</strong> A linha <em>⚖️ Diferença entre a média do melhor e a do pior time: 0,2 (nota de 1 a 10)</em> mostra o equilíbrio (0 é o melhor possível) e a linha <em>🔀 4 de 22 duplas já jogaram juntas nas últimas 4 peladas (1 na última)</em> mostra a variedade (quanto menor, mais variado). Os dois números aparecem nos 3 jeitos, para você comparar.</p>
+      <p><strong>O que aparece embaixo do título do resultado.</strong> A linha <em>⚖️ Diferença entre a média do melhor e a do pior time: 0,2 (nota de 1 a 10)</em> mostra o equilíbrio (0 é o melhor possível) e a linha <em>🔀 4 de 22 duplas já jogaram juntas nas últimas 4 peladas (1 na última)</em> mostra a variedade (quanto menor, mais variado). Os dois números aparecem nos 2 jeitos, para você comparar.</p>
       <ul style="color: var(--text2); font-size: 13px; padding-left: 20px; line-height: 2;">
         <li><strong style="color: var(--text)">A memória são os times gravados.</strong> O app olha os elencos dos últimos 4 campeonatos concluídos ou em andamento (campeonato abandonado não conta). Pelada em que os times não foram registrados não entra; sem nenhuma pelada gravada o app avisa e a variedade vem só da sorte, dentro da folga de equilíbrio.</li>
         <li><strong style="color: var(--text)">Goleiro só troca com goleiro</strong> e o tamanho de cada time não muda (diferença máxima de 1 jogador), como no sorteio de sempre.</li>
