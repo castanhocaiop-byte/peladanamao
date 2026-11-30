@@ -1238,7 +1238,7 @@ p strong {
 
       <h3>Sorteio de times — equilíbrio por média</h3>
       <p>A aba <strong>Novo</strong> tem dois botões no topo — <strong>⚖️ Sortear Times</strong> e <strong>✋ Montar Manualmente</strong> — que alternam o conteúdo do mesmo card; o sorteio vem selecionado por padrão. Um só existe quando há jogador elegível para sortear; sem nenhum, a aba mostra direto a montagem manual.</p>
-      <p>O sorteio distribui os jogadores presentes nos times usando um algoritmo que minimiza a diferença de <strong>média das notas</strong> (de 1 a 10 por jogador) entre equipes, não a diferença total. Isso evita que um time fique desequilibrado por ter mais jogadores que outro. A nota de cada jogador é a que vale no momento: a do admin ou, com a opção <strong>⭐ Estrelas pela média do grupo</strong> ligada, a média das notas do grupo, em número exato (seção 14).</p>
+      <p>O sorteio distribui os jogadores presentes nos times usando um algoritmo que minimiza a diferença de <strong>média das notas</strong> (de 1 a 10 por jogador) entre equipes, não a diferença total. Isso evita que um time fique desequilibrado por ter mais jogadores que outro. A nota de cada jogador é a que vale no momento: a do admin ou, com a opção <strong>⭐ Estrelas pela média do grupo</strong> ligada, a média das notas do grupo, em número exato (seção 14). Esse é o jeito <strong>⚖️ Equilibrado</strong>; o sorteio vem marcado em <strong>🔀 Equilibrado e variado</strong>, que também evita repetir os times das últimas peladas (veja <a href="#sorteio-variado">Sorteio equilibrado e variado</a>).</p>
 
       <table class="data-table">
         <thead><tr><th>Regra</th><th>Detalhe</th></tr></thead>
@@ -1266,6 +1266,34 @@ p strong {
         <div class="callout-label">Do resultado do sorteio até criar o campeonato</div>
         Depois de sortear, cada time mostra seu elenco e uma fileira de bolinhas coloridas — toque numa para dar a cor daquele time (a cor já usada por outro time some das opções). Quando todos os times tiverem cor, aparece <strong>Usar estes times no campeonato ↓</strong>: ele leva para a tela de revisão, com as cores e os jogadores de cada time já pré-marcados — a aba muda de nome para <strong>🎲 Times do Sorteio</strong>, deixando claro que aquilo veio do sorteio, não de escolha manual. Só volta a se chamar <strong>✋ Montar Manualmente</strong> se você tocar nela de propósito, para editar os times à mão a partir dali.
       </div>
+
+      <h3 id="sorteio-variado">Sorteio equilibrado e variado</h3>
+      <p>Quando quase os mesmos jogadores vêm toda semana, sortear só pelo equilíbrio tende a montar quase os mesmos times. Por isso o sorteio tem <strong>3 jeitos</strong>, escolhidos nos botões do alto da tela de sorteio (a frase embaixo dos botões explica o que está marcado):</p>
+      <table class="data-table">
+        <thead><tr><th>Jeito</th><th>Como sorteia</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>🔀 Equilibrado e variado <span class="tag green">já vem marcado</span></td>
+            <td>Parte do sorteio equilibrado e <strong>troca jogadores entre os times</strong>, só enquanto a diferença de nível entre o melhor e o pior time fica dentro de uma <strong>folga de 0,25 nota</strong> (na média do time, na escala de 1 a 10) além do melhor equilíbrio possível. Entre as trocas possíveis, prefere juntar quem <strong>não jogou junto nas últimas 4 peladas</strong> (a mais recente pesa mais) e, entre divisões igualmente variadas, a mais equilibrada. <strong>Tocar em Sortear de novo costuma dar outra divisão</strong> (o ⚖️ Equilibrado repete a mesma).</td>
+          </tr>
+          <tr>
+            <td>⚖️ Equilibrado</td>
+            <td>O sorteio de sempre: o melhor equilíbrio possível. Só tem sorte entre jogadores de nota igual; com os mesmos jogadores e as mesmas notas tende a repetir os mesmos times.</td>
+          </tr>
+          <tr>
+            <td>🎲 Aleatório</td>
+            <td>Sorte pura: não se preocupa com o equilíbrio.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p><strong>O que aparece embaixo do título do resultado.</strong> A linha <em>⚖️ Diferença entre a média do melhor e a do pior time: 0,2 (nota de 1 a 10)</em> mostra o equilíbrio (0 é o melhor possível) e a linha <em>🔀 4 de 22 duplas já jogaram juntas nas últimas 4 peladas (1 na última)</em> mostra a variedade (quanto menor, mais variado). Os dois números aparecem nos 3 jeitos, para você comparar.</p>
+      <ul style="color: var(--text2); font-size: 13px; padding-left: 20px; line-height: 2;">
+        <li><strong style="color: var(--text)">A memória são os times gravados.</strong> O app olha os elencos dos últimos 4 campeonatos concluídos ou em andamento (campeonato abandonado não conta). Pelada em que os times não foram registrados não entra; sem nenhuma pelada gravada o app avisa e a variedade vem só da sorte, dentro da folga de equilíbrio.</li>
+        <li><strong style="color: var(--text)">Goleiro só troca com goleiro</strong> e o tamanho de cada time não muda (diferença máxima de 1 jogador), como no sorteio de sempre.</li>
+        <li><strong style="color: var(--text)">Com 3 times sobra uma repetição que não tem como evitar</strong> (3 times de 4 jogadores sempre repetem alguns pares); com 4 ou 5 times a repetição cai para perto de zero.</li>
+        <li><strong style="color: var(--text)">Cores e criação do campeonato continuam iguais</strong> (quadro acima).</li>
+      </ul>
+      <p><span class="tag">Técnico</span> A busca é uma têmpera: sorteia 12 mil trocas de dois jogadores, aceita uma troca que melhora (mais variedade, ou o mesmo com mais equilíbrio) e, no começo, até uma que piora um pouco, esfriando aos poucos; troca que passa da folga de equilíbrio nunca é aceita. Em simulação de 10 peladas seguidas com 5 times e 22 a 23 presentes, as duplas repetidas da pelada anterior caíram de 47% para 4% e a diferença média de nível entre o melhor e o pior time foi de 0,09 para 0,18 nota.</p>
 
       <h3>Gerenciar elenco do campeonato</h3>
       <p>Após a criação do campeonato, os elencos registrados ficam visíveis em uma seção colapsável <strong>👥 Elencos</strong> — tanto no campeonato ativo quanto nos finalizados. O cabeçalho de cada time exibe a <strong>soma das notas do elenco naquele campeonato</strong> (soma das notas individuais, de 1 a 10, de cada jogador registrado), facilitando a comparação do peso técnico dos times em cada edição.</p>

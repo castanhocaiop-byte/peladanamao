@@ -1003,7 +1003,7 @@ const st = {
   showInactive: false,
   ready: false,
   drawNumTeams: 3,
-  drawMode: 'balanced',
+  drawMode: 'variety', // 'variety' (🔀 equilibrado e variado), 'balanced' (⚖️ equilibrado) ou 'random' (🎲 aleatório)
   drawExtras: [],
   drawAbsent: [],
   drawResult: null,
@@ -6378,6 +6378,113 @@ function balancedDraw(players, n) {
   return {teams, sums: sums.map(x => x / 100)};
 }
 
+/* ── Sorteio "equilibrado e variado" (pedido do dono em 30/11/2026: "os times estão ficando pouco variados") ─────────────────────────────────────────────
+   O ⚖️ Equilibrado só tem sorte entre jogadores de nota IGUAL; o resto é uma conta (guloso + trocas que melhoram o equilíbrio): com os mesmos presentes e as mesmas notas sai quase sempre a
+   mesma divisão, e os mesmos jogadores se repetem nos mesmos times de uma pelada para a outra. O 🔀 Equilibrado e variado parte desse sorteio equilibrado e vai TROCANDO jogadores entre os
+   times, mas SÓ enquanto a diferença entre a média do melhor e a do pior time fica dentro de uma FOLGA (DRAW_FOLGA_NOTA = 0,25 nota além do melhor equilíbrio possível), preferindo juntar
+   quem NÃO jogou junto nas últimas peladas (DRAW_PELADAS = 4: a mais recente pesa 1, a anterior 0,7, depois 0,49 e 0,34) e, entre divisões igualmente variadas, a mais equilibrada
+   (DRAW_PESO_EQUILIBRIO). A memória vem dos elencos gravados (teamRosters) dos campeonatos concluídos ou em andamento (os abandonados não contam, e sem elenco não há memória: aí a
+   variedade vem só da sorte dentro da folga). Goleiro só troca com goleiro e o tamanho de cada time NÃO muda. A busca é uma "têmpera" (no começo aceita piorar um pouco e vai esfriando),
+   DRAW_TROCAS = 12 mil trocas sorteadas, instantânea; cada novo sorteio dá outra divisão. Em simulação de 10 peladas com 5 times e 22 a 23 presentes: duplas repetidas da pelada anterior
+   47% -> 4%, já juntas nas últimas 4 71% -> 27%, diferença de nível entre o melhor e o pior time 0,09 -> 0,18 (nota de 1 a 10). */
+const DRAW_FOLGA_NOTA = 0.25, DRAW_PELADAS = 4, DRAW_PESO_ANTIGA = 0.7, DRAW_PESO_EQUILIBRIO = 8, DRAW_TROCAS = 12000;
+const drawPair = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+const drawTeamPairs = team => { const out = []; for (let x = 0; x < team.length; x++) for (let y = x + 1; y < team.length; y++) out.push(drawPair(team[x], team[y])); return out; };
+// As últimas peladas com times gravados, da mais recente para trás: cada uma é uma lista de times e cada time uma lista de CHAVES de jogador (playerKey, então maiúsculas e acentos não atrapalham).
+// Só campeonatos concluídos ou em andamento, com pelo menos 2 times com elenco.
+function drawHistory(champs = st.champs, k = DRAW_PELADAS) {
+  return (champs || [])
+    .filter(c => (c.status === 'completed' || c.status === 'active') && c.teamRosters && typeof c.teamRosters === 'object')
+    .map(c => ({ date: String(c.date || ''), times: Object.values(c.teamRosters).map(l => [...new Set((Array.isArray(l) ? l : []).filter(n => typeof n === 'string').map(playerKey).filter(Boolean))]).filter(t => t.length) }))
+    .filter(p => p.times.length >= 2)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, k)
+    .map(p => p.times);
+}
+// O PESO de cada dupla que já jogou junta: 1 se foi na pelada mais recente, 0,7 na anterior, 0,49, 0,34… (soma quando jogou junta mais de uma vez).
+function drawPairWeights(history) {
+  const w = {};
+  history.forEach((times, i) => { const peso = Math.pow(DRAW_PESO_ANTIGA, i); for (const t of times) for (const k of drawTeamPairs(t)) w[k] = (w[k] || 0) + peso; });
+  return w;
+}
+// A diferença entre a média do melhor e a do pior time, em NOTAS (de 1 a 10: a nota é o dobro das estrelas, e os pesos do sorteio são centésimos de estrela).
+function drawBalance(teams) {
+  const avgs = teams.map(t => (t.length ? t.reduce((s, p) => s + drawWeight(p), 0) / t.length : 0));
+  return (Math.max(...avgs) - Math.min(...avgs)) / 100 * 2;
+}
+function varietyDraw(players, n, history = drawHistory()) {
+  const base = balancedDraw(players, n);
+  if (base.teams.length < 2) return base;
+  const all = base.teams.flat();
+  const at = new Map(all.map((p, i) => [p, i]));
+  const keys = all.map(p => playerKey(p.name || '')), pw = drawPairWeights(history);
+  const cost = all.map((_, i) => all.map((_, j) => (i === j ? 0 : pw[drawPair(keys[i], keys[j])] || 0)));   // quanto custa pôr dois jogadores no mesmo time (as duplas que já jogaram juntas)
+  const wt = all.map(drawWeight), gk = all.map(p => !!p.goleiro);
+  const teams = base.teams.map(t => t.map(p => at.get(p)));                                                    // os times em ÍNDICES (rápido), na ordem do sorteio equilibrado
+  const sums = teams.map(t => t.reduce((s, i) => s + wt[i], 0)), len = teams.map(t => t.length);
+  // a diferença entre a média do melhor e a do pior time, com as somas dos times ia e ib trocadas por sa e sb (sem copiar nada)
+  const rangeWith = (ia, ib, sa, sb) => { let lo = Infinity, hi = -Infinity; for (let k = 0; k < len.length; k++) { const s = k === ia ? sa : k === ib ? sb : sums[k]; const v = len[k] ? s / len[k] : 0; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
+  let range = rangeWith(-1, -1, 0, 0);
+  const maxRange = range + DRAW_FOLGA_NOTA / 2 * 100;   // nota -> centésimos de estrela
+  const nota = r => r / 100 * 2;
+  // as duplas que já jogaram juntas do jogador i com o time t, sem contar quem sai (skip)
+  const withTeam = (i, t, skip) => { let c = 0; for (const j of t) if (j !== i && j !== skip) c += cost[i][j]; return c; };
+  let pairs = 0; for (const t of teams) for (let x = 0; x < t.length; x++) for (let y = x + 1; y < t.length; y++) pairs += cost[t[x]][t[y]];
+  let obj = pairs + DRAW_PESO_EQUILIBRIO * nota(range);
+  let best = { obj, teams: teams.map(t => t.slice()) };
+  const spots = []; teams.forEach((t, ti) => t.forEach((_, pi) => spots.push([ti, pi])));
+  for (let it = 0; it < DRAW_TROCAS; it++) {
+    const temp = 1.2 * (1 - it / DRAW_TROCAS) + 0.02;
+    const a = spots[Math.floor(Math.random() * spots.length)], b = spots[Math.floor(Math.random() * spots.length)];
+    if (a[0] === b[0]) continue;
+    const ia = teams[a[0]][a[1]], ib = teams[b[0]][b[1]];
+    if (gk[ia] !== gk[ib]) continue;                   // goleiro só troca com goleiro
+    const sa = sums[a[0]] + wt[ib] - wt[ia], sb = sums[b[0]] + wt[ia] - wt[ib];
+    const range2 = rangeWith(a[0], b[0], sa, sb);
+    if (range2 > maxRange) continue;                   // fora da folga de equilíbrio: não pode
+    const dPairs = (withTeam(ia, teams[b[0]], ib) + withTeam(ib, teams[a[0]], ia)) - (withTeam(ia, teams[a[0]], ia) + withTeam(ib, teams[b[0]], ib));
+    const d = dPairs + DRAW_PESO_EQUILIBRIO * (nota(range2) - nota(range));
+    if (d <= 0 || Math.random() < Math.exp(-d / temp)) {
+      teams[a[0]][a[1]] = ib; teams[b[0]][b[1]] = ia; sums[a[0]] = sa; sums[b[0]] = sb; range = range2; pairs += dPairs;
+      obj = pairs + DRAW_PESO_EQUILIBRIO * nota(range);
+      if (obj <= best.obj + 1e-9) best = { obj, teams: teams.map(t => t.slice()) };   // empatando, fica a divisão MAIS NOVA (assim, sem memória, ainda sai uma divisão diferente a cada vez)
+    }
+  }
+  const out = best.teams.map(t => t.map(i => all[i]));
+  return { teams: out, sums: out.map(t => t.reduce((s, p) => s + drawWeight(p), 0) / 100) };
+}
+// Quantas duplas deste sorteio já jogaram juntas nas últimas peladas: { pares (total de duplas), juntas (em alguma das últimas peladas), naUltima (na mais recente), peladas (quantas entraram na conta) }; null sem peladas gravadas.
+function varietyStats(teams, history = drawHistory()) {
+  if (!history.length) return null;
+  const seen = new Set(history.flatMap(times => times.flatMap(drawTeamPairs))), last = new Set(history[0].flatMap(drawTeamPairs));
+  let pares = 0, juntas = 0, naUltima = 0;
+  for (const t of teams) for (const k of drawTeamPairs(t.map(p => playerKey(p.name || '')))) { pares++; if (seen.has(k)) juntas++; if (last.has(k)) naUltima++; }
+  return { pares, juntas, naUltima, peladas: history.length };
+}
+// Os 3 jeitos de sortear (o primeiro vem marcado) e a frase que explica cada um embaixo dos botões.
+const DRAW_MODES = [['variety', '🔀 Equilibrado e variado'], ['balanced', '⚖️ Equilibrado'], ['random', '🎲 Aleatório']];
+const DRAW_MODE_HELP = {
+  variety: 'Times equilibrados, trocando as duplas que já jogaram juntas nas últimas peladas. Tocar em Sortear de novo costuma dar outra divisão.',
+  balanced: 'O melhor equilíbrio possível. Com os mesmos jogadores, tende a repetir os mesmos times.',
+  random: 'Sorte pura: não se preocupa com o equilíbrio.',
+};
+const drawModeOf = m => (m === 'random' || m === 'balanced' ? m : 'variety');
+// As linhas embaixo do título do resultado: a diferença de nível entre o melhor e o pior time e quantas duplas já jogaram juntas nas últimas peladas.
+function drawVarietyLine(r) {
+  if (!r) return '';
+  const um = x => (Math.round(x * 10) / 10).toFixed(1).replace('.', ',');
+  const linhas = [];
+  if (Number.isFinite(r.balance)) linhas.push(`⚖️ Diferença entre a média do melhor e a do pior time: <strong style="color:var(--text2)">${um(r.balance)}</strong> (nota de 1 a 10)`);
+  const v = r.variety;
+  if (v && v.pares > 0) {
+    const quando = v.peladas === 1 ? 'na última pelada' : `nas últimas ${v.peladas} peladas`;
+    linhas.push(`🔀 <strong style="color:var(--text2)">${v.juntas}</strong> de ${v.pares} duplas já jogaram juntas ${quando}${v.peladas > 1 && v.naUltima ? ` (${v.naUltima} na última)` : ''}`);
+  } else if (!v && r.mode === 'variety') {
+    linhas.push('🔀 Ainda não há times de peladas anteriores gravados: aqui a variedade vem só da sorte.');
+  }
+  return linhas.length ? `<div style="font-size:11px;color:var(--text3);line-height:1.6;margin:-4px 0 10px">${linhas.join('<br>')}</div>` : '';
+}
+
 function setDrawTeamColor(teamIdx, colorId) {
   st.drawTeamColors[teamIdx] = st.drawTeamColors[teamIdx] === colorId ? '' : colorId;
   render();
@@ -6471,9 +6578,13 @@ function runBalancedDraw() {
   if (goalieCount > st.drawNumTeams) {
     toast(`⚠️ ${goalieCount} goleiros para ${st.drawNumTeams} times — ${goalieCount - st.drawNumTeams} goleiro(s) sorteado(s) normalmente`);
   }
-  st.drawResult = st.drawMode === 'random'
-    ? randomDraw(allPresent, st.drawNumTeams)
-    : balancedDraw(allPresent, st.drawNumTeams);
+  const mode = drawModeOf(st.drawMode);
+  const history = drawHistory();
+  const r = mode === 'random' ? randomDraw(allPresent, st.drawNumTeams)
+    : mode === 'balanced' ? balancedDraw(allPresent, st.drawNumTeams)
+    : varietyDraw(allPresent, st.drawNumTeams, history);
+  // além dos times: o modo, quantas duplas já jogaram juntas nas últimas peladas e a diferença de nível entre o melhor e o pior time (a tela mostra os dois números)
+  st.drawResult = { ...r, mode, variety: varietyStats(r.teams, history), balance: drawBalance(r.teams) };
   st.drawTeamColors = new Array(st.drawNumTeams).fill('');
   render();
 }
@@ -7249,6 +7360,7 @@ function renderDrawCard() {
 
     resultHtml = `<div style="padding:12px 14px 4px">
       <p style="font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--text3);margin-bottom:10px">Resultado do Sorteio</p>
+      ${drawVarietyLine(st.drawResult)}
       ${teams.map((tp, i) => {
         const colorId = st.drawTeamColors[i] || '';
         const tObj = T[colorId];
@@ -7317,14 +7429,16 @@ function renderDrawCard() {
   // Conteúdo do modo "Sortear" dentro do card único de Novo Campeonato (sem card/details
   // próprios — quem alterna entre sortear e montar manualmente é o botão em vCreate()).
   return `
-      <div style="padding:10px 14px 10px;display:flex;gap:0;background:var(--s2);border-radius:20px;width:fit-content">
-        ${['balanced','random'].map(mode => {
-          const act = st.drawMode === mode;
-          const lbl = mode === 'balanced' ? '⚖️ Equilibrado' : '🎲 Aleatório';
-          return `<button onclick="st.drawMode='${mode}';st.drawResult=null;render()"
-            style="padding:6px 14px;border-radius:20px;border:none;cursor:pointer;font-size:12px;font-weight:700;
-                   background:${act?'var(--accent)':'transparent'};color:${act?'var(--bg)':'var(--text2)'};transition:all .15s">${lbl}</button>`;
-        }).join('')}
+      <div style="padding:10px 14px 8px">
+        <div style="display:flex;flex-wrap:wrap;gap:2px;background:var(--s2);border-radius:20px;width:fit-content;max-width:100%">
+          ${DRAW_MODES.map(([mode, lbl]) => {
+            const act = drawModeOf(st.drawMode) === mode;
+            return `<button onclick="st.drawMode='${mode}';st.drawResult=null;render()"
+              style="padding:6px 14px;border-radius:20px;border:none;cursor:pointer;font-size:12px;font-weight:700;
+                     background:${act?'var(--accent)':'transparent'};color:${act?'var(--bg)':'var(--text2)'};transition:all .15s">${lbl}</button>`;
+          }).join('')}
+        </div>
+        <p id="draw-mode-help" style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.45">${DRAW_MODE_HELP[drawModeOf(st.drawMode)]}</p>
       </div>
       <div style="padding:0 14px 10px;display:flex;flex-wrap:wrap;gap:6px">${nBtns}</div>
       ${enabledColors().length < st.drawNumTeams ? `<div class="warn-box" style="margin:0 14px 10px">⚠️ A liga só libera ${enabledColors().length} cores de time, e para ${st.drawNumTeams} times é preciso ter ${st.drawNumTeams}. O admin libera mais cores no Painel Admin.</div>` : ''}

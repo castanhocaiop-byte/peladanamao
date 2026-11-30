@@ -295,6 +295,10 @@ jobs:
         working-directory: functions
         run: node test/client-six-teams-test.js
 
+      - name: Testes do app (sorteio equilibrado e variado - a memória das últimas peladas, a folga de equilíbrio, goleiro só com goleiro, tamanhos dos times, os 3 modos do botão Sortear, a linha do resultado, peladas seguidas e manual)
+        working-directory: functions
+        run: node test/client-draw-variety-test.js
+
   # Regras do Firestore (firestore.rules) e Cloud Functions de verdade, nos emuladores do Firebase:
   # o que cada tipo de conta consegue ler e gravar direto no banco, e o que cada função faz com
   # tokens de login. Nada toca o Firebase real (projeto demo-aceoma). Ver functions/test/run-emulators.js.
