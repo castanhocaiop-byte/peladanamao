@@ -85,7 +85,8 @@ const peladaDe = teams => keysOf(teams);
     check('os nomes viram CHAVES (maiúscula, acento e espaço não atrapalham): " João ", "JOÃO" e "joão" são o mesmo jogador, repetido no mesmo time conta uma vez; lista que não é lista e nome que não é texto são ignorados', JSON.stringify(k) === JSON.stringify([[['joao', 'maria_silva'], ['ze'], ['x']]]), k);
     const D = makeEnv({ champs: [ch('2026-11-24', { azul: ['A', 'B'], verde: ['C'] })] });
     check('sem a lista na chamada, usa os campeonatos do app (st.champs)', D.api.drawHistory().length === 1 && JSON.stringify(D.api.drawHistory()[0]) === JSON.stringify([['a', 'b'], ['c']]));
-    check('campeonato sem data não derruba a conta (vai para o fim)', E.drawHistory([ch(undefined, { azul: ['A'], verde: ['B'] }), ch('2026-11-24', { azul: ['A'], verde: ['B'] })]).length === 2);
+    check('campeonato sem data não derruba a conta (vai para o fim)', E.drawHistory([ch(undefined, { azul: ['A'], verde: ['B'] }), ch('2026-11-24', { azul: ['A'], verde: ['B'] })]).length === 2 && E.drawHistory([ch(undefined, { azul: ['A'], verde: ['B'] }), ch('2026-11-24', { azul: ['C'], verde: ['D'] })])[0][0][0] === 'c');
+    check('nome que não vira chave (só símbolos, ou em branco) é descartado, e o time que fica vazio some', JSON.stringify(E.drawHistory([ch('2026-11-30', { azul: ['***', 'A', '   '], verde: ['B'], preto: ['!!!'] })])) === JSON.stringify([[['a'], ['b']]]));
   }
 
   // ══ 2. O PESO DE CADA DUPLA E A DIFERENÇA DE NÍVEL ══════════════════════════════════════════════
@@ -99,6 +100,7 @@ const peladaDe = teams => keysOf(teams);
     check('drawTeamPairs: todas as duplas de um time, uma vez cada (3 jogadores = 3 duplas; 1 jogador = nenhuma)', E.drawTeamPairs(['c', 'a', 'b']).sort().join() === 'a|b,a|c,b|c' && E.drawTeamPairs(['a']).length === 0 && E.drawTeamPairs([]).length === 0);
     const par = (a, b) => [[P('x', a), P('y', a)], [P('z', b), P('w', b)]];
     check('drawBalance: diferença entre a média do melhor e a do pior time em NOTAS (4★ x 3★ = 1 estrela = 2 notas); iguais = 0; times de tamanhos diferentes usam a MÉDIA', E.drawBalance(par(4, 3)) === 2 && E.drawBalance(par(3, 3)) === 0 && E.drawBalance([[P('a', 4), P('b', 4), P('c', 4)], [P('d', 3)]]) === 2 && Math.abs(E.drawBalance([[P('a', 3.5), P('b', 3.5)], [P('c', 3.4)]]) - 0.2) < 1e-9);
+    check('drawBalance: time vazio (menos jogadores que times) não conta como média zero; um time só ou nenhum dá 0', E.drawBalance([[P('a', 4)], [P('b', 3)], []]) === 2 && E.drawBalance([[P('a', 4)], []]) === 0 && E.drawBalance([[P('a', 4)]]) === 0 && E.drawBalance([]) === 0 && E.drawBalance([[], []]) === 0);
   }
 
   // ══ 3. O SORTEIO NOVO: VALIDADE, TAMANHOS, GOLEIROS E FOLGA DE EQUILÍBRIO ═══════════════════════
@@ -135,6 +137,11 @@ const peladaDe = teams => keysOf(teams);
     const t0 = Date.now(); withSeed(9, () => E.varietyDraw(pool(25), 6, [peladaDe(E.balancedDraw(pool(25), 6).teams)])); const ms = Date.now() - t0;
     check('25 jogadores em 6 times sortearam em menos de 1,5 segundo (é instantâneo para quem usa o app)', ms < 1500, ms);
     check('com um time só (dado estranho) devolve o sorteio de sempre, sem trocar ninguém', (() => { const r = withSeed(2, () => E.varietyDraw(pool(5), 1, [])); return r.teams.length === 1 && r.teams[0].length === 5; })());
+    check('com menos jogadores que times (2 jogadores, 3 times: um time fica vazio) devolve EXATAMENTE o sorteio de sempre (mesmos jogadores nos mesmos times, com a mesma sorte), sem erro e sem números inválidos', (() => {
+      const porTime = teams => teams.map(t => t.map(p => p.name).join(',')).join('|');
+      const H = [[['jog_0'], ['jog_1']]];
+      return Array.from({ length: 12 }, (_, s) => { const r = withSeed(s + 1, () => E.varietyDraw(pool(2), 3, H)), b = withSeed(s + 1, () => E.balancedDraw(pool(2), 3)); return r.teams.length === 3 && porTime(r.teams) === porTime(b.teams) && r.sums.every(Number.isFinite) && Number.isFinite(E.drawBalance(r.teams)); }).every(Boolean);
+    })());
   }
 
   // ══ 4. A VARIEDADE: O QUE O SORTEIO NOVO FAZ COM A MEMÓRIA ═════════════════════════════════════
@@ -272,10 +279,10 @@ const peladaDe = teams => keysOf(teams);
       }
       return rows;
     };
-    const cenarios = [[23, 5, 1, 0.3, 0.1, 0.3], [22, 5, 2, 0.15, 0.1, 0.3], [16, 4, 1, 0.3, 0.15, 0.3], [13, 3, 1, 0.35, 0.35, 0.4]];
+    const cenarios = [[23, 5, 1, 0.3, 0.1, 0.22], [22, 5, 2, 0.15, 0.1, 0.22], [16, 4, 1, 0.3, 0.15, 0.22], [13, 3, 1, 0.35, 0.35, 0.3]];
     const out = cenarios.map(([size, n, aus, minHoje, maxNovo, maxBal]) => { const h = semanas(size, n, aus, 'hoje'), v = semanas(size, n, aus, 'novo'); return { size, n, aus, hoje: avg(h.map(r => r.rep)), novo: avg(v.map(r => r.rep)), balNovo: avg(v.map(r => r.bal)), pior: Math.max(...v.map(r => r.bal)), minHoje, maxNovo, maxBal }; });
     check('6 peladas seguidas com os mesmos jogadores (faltando 1 ou 2): o sorteio de hoje repete bastante a dupla da pelada anterior e o novo muito menos (23 jogadores/5 times, 22/5, 16/4 e 13/3), sempre menos que o de hoje', out.every(o => o.hoje >= o.minHoje && o.novo <= o.maxNovo && o.novo < o.hoje), out);
-    check('...e o equilíbrio do novo continua bom: média da diferença de nível abaixo de 0,3 nota e, no pior sorteio, abaixo de 0,6', out.every(o => o.balNovo < o.maxBal && o.pior < 0.6), out);
+    check('...e o equilíbrio do novo continua bom: média da diferença de nível abaixo de 0,22 nota (0,3 com 3 times) e, no pior sorteio, abaixo de 0,6 (o desempate pelo equilíbrio segura a média perto de 0,15)', out.every(o => o.balNovo < o.maxBal && o.pior < 0.6), out);
     const n5 = out[0];
     check('com 5 times e quase todos presentes, a repetição cai de bem mais de 30% para menos de 10%', n5.hoje > 0.3 && n5.novo < 0.1, n5);
   }

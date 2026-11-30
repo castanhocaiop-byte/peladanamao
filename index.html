@@ -6409,12 +6409,12 @@ function drawPairWeights(history) {
 }
 // A diferença entre a média do melhor e a do pior time, em NOTAS (de 1 a 10: a nota é o dobro das estrelas, e os pesos do sorteio são centésimos de estrela).
 function drawBalance(teams) {
-  const avgs = teams.map(t => (t.length ? t.reduce((s, p) => s + drawWeight(p), 0) / t.length : 0));
-  return (Math.max(...avgs) - Math.min(...avgs)) / 100 * 2;
+  const avgs = teams.filter(t => t.length).map(t => t.reduce((s, p) => s + drawWeight(p), 0) / t.length);   // time vazio (menos jogadores que times) não entra na conta
+  return avgs.length < 2 ? 0 : (Math.max(...avgs) - Math.min(...avgs)) / 100 * 2;
 }
 function varietyDraw(players, n, history = drawHistory()) {
   const base = balancedDraw(players, n);
-  if (base.teams.length < 2) return base;
+  if (base.teams.length < 2 || base.teams.some(t => !t.length)) return base;   // um time só, ou menos jogadores que times: não há o que trocar
   const all = base.teams.flat();
   const at = new Map(all.map((p, i) => [p, i]));
   const keys = all.map(p => playerKey(p.name || '')), pw = drawPairWeights(history);
@@ -6423,12 +6423,12 @@ function varietyDraw(players, n, history = drawHistory()) {
   const teams = base.teams.map(t => t.map(p => at.get(p)));                                                    // os times em ÍNDICES (rápido), na ordem do sorteio equilibrado
   const sums = teams.map(t => t.reduce((s, i) => s + wt[i], 0)), len = teams.map(t => t.length);
   // a diferença entre a média do melhor e a do pior time, com as somas dos times ia e ib trocadas por sa e sb (sem copiar nada)
-  const rangeWith = (ia, ib, sa, sb) => { let lo = Infinity, hi = -Infinity; for (let k = 0; k < len.length; k++) { const s = k === ia ? sa : k === ib ? sb : sums[k]; const v = len[k] ? s / len[k] : 0; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
+  const rangeWith = (ia, ib, sa, sb) => { let lo = Infinity, hi = -Infinity; for (let k = 0; k < len.length; k++) { const s = k === ia ? sa : k === ib ? sb : sums[k]; const v = s / len[k]; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
   let range = rangeWith(-1, -1, 0, 0);
   const maxRange = range + DRAW_FOLGA_NOTA / 2 * 100;   // nota -> centésimos de estrela
   const nota = r => r / 100 * 2;
-  // as duplas que já jogaram juntas do jogador i com o time t, sem contar quem sai (skip)
-  const withTeam = (i, t, skip) => { let c = 0; for (const j of t) if (j !== i && j !== skip) c += cost[i][j]; return c; };
+  // as duplas que já jogaram juntas do jogador i com o time t, sem contar quem sai (skip); o próprio jogador não pesa (a diagonal da tabela de custos é zero)
+  const withTeam = (i, t, skip) => { let c = 0; for (const j of t) if (j !== skip) c += cost[i][j]; return c; };
   let pairs = 0; for (const t of teams) for (let x = 0; x < t.length; x++) for (let y = x + 1; y < t.length; y++) pairs += cost[t[x]][t[y]];
   let obj = pairs + DRAW_PESO_EQUILIBRIO * nota(range);
   let best = { obj, teams: teams.map(t => t.slice()) };
