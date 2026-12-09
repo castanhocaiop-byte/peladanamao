@@ -1,15 +1,19 @@
 // Registrar os campeões e conferir o Ranking de títulos (item 53, pedido de 09/12/2026: "o título de alguns jogadores não está sendo somado corretamente").
 // Caso real: o campeonato de 08/12/2026 foi finalizado e a lista de campeões ficou gravada, mas o Ranking de títulos (player_titles, que só o ADMIN grava) ficou sem o título de 4 dos 5 campeões:
-// o app primeiro encerrava o campeonato e só depois gravava o Ranking, jogador por jogador, sem exigir que quem registra seja admin e sem desfazer nada se falhasse no meio.
-// Confere: o registrar (só admin; UMA transação com o campeonato e o título de cada campeão; recusa lista vazia, repetida ou com nome inválido; não registra duas vezes; plano gratuito; votação;
-// campeonato antigo), a janela dos outros (aviso, sem formulário), o botão da tela, a "🧮 Conferir os títulos" do Painel Admin (o que falta, peso trocado, entrada repetida, o total que só muda
-// pelo que foi acertado, tudo ou nada, lotes de 100, sem mexer em quem está certo), o manual, o CI e as regras do Firestore. O código é o REAL do index.html (fatiado e executado com um aplicativo falso).
+// o app primeiro encerrava o campeonato e só depois gravava o Ranking, jogador por jogador, sem desfazer nada se falhasse no meio (e quem não é admin não pode gravar o Ranking).
+// Regra do dono: QUALQUER jogador registra os campeões do campeonato em andamento (só mudar o histórico é do admin). Agora o admin grava o campeonato e os títulos NUMA transação; quem não é admin
+// grava só o campeonato e o servidor (functions/champion-titles.js) completa o Ranking. Confere: o registrar de quem é e de quem não é admin (o banco de mentira imita as regras do Firestore), a janela e o
+// botão (iguais para todos), a "🧮 Conferir os títulos" do Painel Admin (o que falta, peso trocado, entrada repetida, o total que só muda pelo que foi acertado, tudo ou nada, lotes de 100, sem mexer em quem
+// está certo), o caso real de ponta a ponta (app de quem não é admin + servidor, conferido pela conferência do app), o manual, o CI e as regras do Firestore. O código do app é o REAL do index.html
+// (fatiado e executado com um aplicativo falso).
 const fs = require('fs');
 const path = require('path');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8').replace(/\r\n/g, '\n');
-const html = read('index.html'), manual = read('manual.html'), ci = read('.github/workflows/ci.yml'), rules = read('firestore.rules');
-let fails = 0;
+const html = read('index.html'), manual = read('manual.html'), ci = read('.github/workflows/ci.yml'), rules = read('firestore.rules'), indexJs = read('functions/index.js');
+const lib = require('../champion-titles'); // a conta do SERVIDOR (gatilho syncChampionTitles), para o teste de ponta a ponta
+let fails = 0, finished = false;
+process.on('exit', () => { if (!finished) { process.stdout.write('\nFALHOU: o teste parou no meio (uma promessa nunca terminou; o Node sairia com código 0 sem esta rede de segurança)\n'); process.exitCode = 1; } });
 const check = (label, cond, extra) => {
   if (!cond) fails++;
   console.log((cond ? 'OK   ' : 'FAIL ') + label + (cond ? '' : '\n     ' + JSON.stringify(extra)));
@@ -53,10 +57,10 @@ function makeEnv({ champs, store: init, players = PLAYERS, admin = true, db = tr
   const snapOf = p => ({ exists: store.has(p), data: () => (store.has(p) ? clone(store.get(p)) : undefined) });
   const DB = {
     doc: p => ({ path: p }),
-    async runTransaction(fn) {
+    async runTransaction(fn, rules = true) { // rules: o app passa pelas regras do Firestore; o servidor (Admin SDK) não
       log.tx++;
       ctl.modalDuring = st.modal ? st.modal.type : null; // o que a tela mostra enquanto a transação roda
-      let writes = [];
+      let writes = [], result;
       for (let attempt = 0; attempt <= (ctl.retries || 0); attempt++) { // conflito com outra gravação: o Firestore roda a função de novo, e só a última rodada vale
         writes = []; let wrote = false;
         const tx = {
@@ -65,10 +69,11 @@ function makeEnv({ champs, store: init, players = PLAYERS, admin = true, db = tr
           set: (r, d) => { wrote = true; writes.push(['set', r.path, clone(d)]); },
           delete: r => { wrote = true; writes.push(['delete', r.path]); },
         };
-        await fn(tx);
+        result = await fn(tx);
       }
       if (ctl.duringTx) ctl.duringTx(); // outra pessoa mexe nos dados DEPOIS de lida a transação e ANTES de gravar (aqui só a ordem importa: a gravação final é tudo ou nada)
       if (ctl.failCommit) throw new Error('sem conexão');
+      if (rules && !admin && writes.some(w => w[1].includes('/player_titles/'))) throw new Error('Missing or insufficient permissions.'); // as regras: o Ranking de títulos só o admin grava
       for (const [op, p, d] of writes) {
         if (op === 'update' && !store.has(p)) throw new Error('NOT_FOUND: update de um documento que não existe (como no Firestore de verdade)');
         if (op === 'delete') store.delete(p);
@@ -76,6 +81,7 @@ function makeEnv({ champs, store: init, players = PLAYERS, admin = true, db = tr
         else store.set(p, { ...(store.get(p) || {}), ...d });
       }
       log.commits.push(writes);
+      return result; // o servidor (syncChampionTitles) devolve um resumo
     },
   };
   const st = { champs: champs || [ACTIVE()], players, ranks: [], modal: null, leagueId: 'L1' };
@@ -92,7 +98,8 @@ function makeEnv({ champs, store: init, players = PLAYERS, admin = true, db = tr
 return { champW, championEditCheck, championEditWhy, championTitleChange, saveChampion, saveChampionEdit, openChampionEdit, mChamp, defPlayers, playerKey,
   titlesExpected, titlesFixDoc, titlesAudit, openTitlesCheck, applyTitlesCheck, mTitlesCheck, titleHalfFmt, closeModal };`;
   const api = new Function(...names, body)(...names.map(n => env[n]));
-  return { api, st, store, log, ctl, calls, els };
+  const serverDb = { doc: DB.doc, runTransaction: fn => DB.runTransaction(fn, false) }; // o servidor (Admin SDK): não passa pelas regras
+  return { api, st, store, log, ctl, calls, els, DB, serverDb };
 }
 const refreshRanks = e => { e.st.ranks = [...e.store.entries()].filter(([p]) => p.startsWith('leagues/L1/player_titles/')).map(([p, d]) => ({ id: p.split('/').pop(), ...clone(d) })); }; // o que o onSnapshot entrega
 const writesOf = log => log.commits.flat();
@@ -100,13 +107,33 @@ const lastToast = e => (e.calls.toasts.length ? e.calls.toasts[e.calls.toasts.le
 const plain = s => s.replace(/<\/(?:td|th|tr|p|li|div|h3|h2|ul|table)>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
 (async () => {
-  // ══ 1. REGISTRAR OS CAMPEÕES: SÓ O ADMIN ══════════════════════════════════════════════════════════════════════════════════
-  const a1 = makeEnv({ admin: false }); a1.st.modal = regModal([P('Beto'), P('Diego')]);
+  // ══ 1. QUALQUER JOGADOR REGISTRA OS CAMPEÕES; O RANKING É COMPLETADO PELO SERVIDOR ═════════════════════════════════════════════
+  const rankBase = () => ({ [CH('c1')]: ACTIVE(), [TT('beto')]: TDOC('Beto', [ENTRY('cA', '2026-09-18', 'azul', 0.5)]) });
+  const a1 = makeEnv({ admin: false, store: rankBase() }); a1.st.modal = regModal([P('Beto'), P('diego'), P('Lucas')]);
   await a1.api.saveChampion();
-  check('quem NÃO é admin não registra: nada é lido nem gravado, o campeonato continua em andamento, a janela fica como estava e o aviso explica', a1.log.tx === 0 && a1.log.reads.length === 0 && a1.store.get(CH('c1')).status === 'active' && a1.st.modal.type === 'champion' && J(a1.st.modal.players.map(p => p.name)) === '["Beto","Diego"]' && /Só o administrador registra os jogadores campeões/.test(lastToast(a1)) && a1.calls.renders === 0, a1.calls);
+  const ca1 = a1.store.get(CH('c1'));
+  check('quem NÃO é admin registra do mesmo jeito: o campeonato vira finalizado, com o time campeão e a lista (grafia do cadastro: "diego" vira "Diego"), guarda o resto como estava e abre a votação', ca1.status === 'completed' && ca1.champion === 'preto' && J(ca1.champion_players) === '[{"name":"Beto","weight":1},{"name":"Diego","weight":1},{"name":"Lucas","weight":1}]' && ca1.date === '2026-12-08' && J(ca1.teams) === '["preto","azul","verde"]' && J(ca1.voting) === '{"openedAt":"T0","pos":["bola"],"neg":["murcha"],"forChamp":"c1"}', ca1);
+  check('...numa transação só, que lê e grava SÓ o campeonato: o app de quem não é admin não encosta no Ranking de títulos (as regras do Firestore só deixam o admin gravar: um documento de títulos na gravação faria tudo ser recusado)', a1.log.tx === 1 && a1.log.commits.length === 1 && J(writesOf(a1.log).map(w => w[0] + ' ' + w[1])) === J(['update ' + CH('c1')]) && J(a1.log.reads) === J([CH('c1')]), { reads: a1.log.reads, writes: writesOf(a1.log).map(w => w[1]) });
+  check('...o Ranking fica como estava no app dele (Beto ½; Diego e Lucas sem documento) e a tela passa para o resumo, com um aviso verde de que os títulos entram no Ranking em instantes', a1.store.get(TT('beto')).titles === 0.5 && a1.store.get(TT('beto')).entries.length === 1 && !a1.store.has(TT('diego')) && !a1.store.has(TT('lucas')) && J(a1.st.modal) === '{"type":"champSummary","champId":"c1"}' && J(a1.calls.toasts) === J([['Campeões registrados! Os títulos entram no Ranking em instantes.', 'ok']]), { modal: a1.st.modal, toasts: a1.calls.toasts });
+  const sv1 = lib.shouldSync(ACTIVE(), ca1) === true ? await lib.syncChampionTitles(a1.serverDb, { leagueId: 'L1', champId: 'c1' }) : null;
+  check('o servidor reconhece esse registro (a lista acabou de ser registrada) e completa o Ranking numa transação: Beto ½ → 1½, Diego 1 e Lucas 1 (3 gravados)', J(sv1) === J({ skipped: false, players: 3, written: 3, truncated: false }) && a1.store.get(TT('beto')).titles === 1.5 && a1.store.get(TT('diego')).titles === 1 && J(a1.store.get(TT('lucas'))) === J({ name: 'Lucas', titles: 1, last_date: '2026-12-08', entries: [ENTRY('c1', '2026-12-08', 'preto', 1)] }), { sv1, ranking: [...a1.store.entries()].filter(([k]) => k.includes('player_titles')) });
+  a1.st.champs = [{ id: 'c1', ...a1.store.get(CH('c1')) }]; refreshRanks(a1);
+  check('a conferência do app ("🧮 Conferir os títulos"), que é independente da conta do servidor, não acha NENHUMA diferença depois do registro por quem não é admin + servidor', a1.api.titlesAudit().length === 0, a1.api.titlesAudit());
+  const rr = makeEnv({ admin: false, store: rankBase() });
+  let rerr = null; try { await rr.DB.runTransaction(async tx => { tx.set(rr.DB.doc(TT('lucas')), { name: 'Lucas', titles: 1, last_date: '2026-12-08', entries: [] }); }); } catch (e) { rerr = e; }
+  check('o banco de mentira imita as regras de verdade: quem não é admin que tentar gravar o Ranking de títulos é recusado e nada é gravado (por isso o app dele não tenta, e o servidor, que não passa pelas regras, é quem grava)', !!rerr && /Missing or insufficient permissions/.test(rerr.message) && !rr.store.has(TT('lucas')) && rr.log.commits.length === 0, rerr && rerr.message);
+  const af = makeEnv({ admin: false, store: { [CH('c1')]: ACTIVE({ freeMode: true }) }, champs: [ACTIVE({ freeMode: true })] }); af.st.modal = regModal([P('Beto')]);
+  await af.api.saveChampion();
+  check('quem não é admin registrando um campeonato do plano gratuito: finaliza sem o aviso do Ranking (o plano gratuito não conta no Ranking, não há o que esperar)', af.store.get(CH('c1')).status === 'completed' && af.calls.toasts.length === 0 && af.st.modal.type === 'champSummary');
+  const aj = makeEnv({ admin: false, store: { ...rankBase(), [CH('c1')]: ACTIVE({ status: 'completed', champion: 'preto', champion_players: [P('Ana')] }) } }); aj.st.modal = regModal([P('Beto')]);
+  await aj.api.saveChampion();
+  check('quem não é admin tentando registrar um campeonato que já foi registrado: recusado, sem gravar nada, e a mensagem manda pedir a um administrador (a edição é dele)', aj.log.commits.length === 0 && /já foram registrados.*peça a um administrador.*✏️ Editar campeões/.test(lastToast(aj)) && J(aj.store.get(CH('c1')).champion_players) === '[{"name":"Ana","weight":1}]', aj.calls.toasts);
+  const ab = makeEnv({ admin: false, store: rankBase() }); ab.st.modal = regModal([P('Ana'), P('ANA')]);
+  await ab.api.saveChampion();
+  check('as recusas valem para todos: o mesmo jogador duas vezes ("Ana" e "ANA") também é recusado quando quem registra não é admin', ab.log.tx === 0 && /aparece duas vezes/.test(lastToast(ab)) && ab.store.get(CH('c1')).status === 'active');
   const a2 = makeEnv({ admin: false }); a2.st.modal = { type: 'champion', edit: true, champId: 'c1', champion: 'preto', players: [P('Ana')], sig: '' };
   await a2.api.saveChampion();
-  check('quem não é admin também não passa pelo "Salvar alterações" da edição (a edição tem a própria trava)', a2.log.tx === 0 && /Apenas administradores podem editar os campeões/.test(lastToast(a2)));
+  check('quem não é admin não passa pelo "Salvar alterações" da edição (a edição do histórico é só do admin e tem a própria trava)', a2.log.tx === 0 && /Apenas administradores podem editar os campeões/.test(lastToast(a2)));
   const a3 = makeEnv({ db: false }); a3.st.modal = regModal([P('Beto')]);
   await a3.api.saveChampion();
   check('sem banco de dados conectado o registrar não faz nada (nem aviso, como sempre foi)', a3.log.tx === 0 && a3.calls.toasts.length === 0 && a3.st.modal.type === 'champion');
@@ -166,11 +193,15 @@ const plain = s => s.replace(/<\/(?:td|th|tr|p|li|div|h3|h2|ul|table)>/gi, ' ').
   const e1 = makeEnv({ store: { ...bStore(), [CH('c1')]: ACTIVE({ status: 'completed', champion: 'preto', champion_players: [P('Ana')] }) } }); // a tela ainda mostra "em andamento" (dado velho), o banco já está finalizado
   e1.st.modal = regModal([P('Beto'), P('Diego')]);
   await e1.api.saveChampion();
-  check('campeonato que já foi registrado (outra pessoa ou outro aparelho acabou de registrar) é recusado, com o caminho para mudar a lista, e nenhum título entra em dobro', e1.log.commits.length === 0 && e1.store.get(TT('beto')).titles === 0.5 && e1.store.get(TT('diego')).titles === 1 && J(e1.store.get(CH('c1')).champion_players) === '[{"name":"Ana","weight":1}]' && /já foram registrados.*✏️ Editar campeões/.test(lastToast(e1)), { toasts: e1.calls.toasts });
+  check('campeonato que já foi registrado (outra pessoa ou outro aparelho acabou de registrar) é recusado, com o caminho para mudar a lista, e nenhum título entra em dobro', e1.log.commits.length === 0 && e1.store.get(TT('beto')).titles === 0.5 && e1.store.get(TT('diego')).titles === 1 && J(e1.store.get(CH('c1')).champion_players) === '[{"name":"Ana","weight":1}]' && /já foram registrados.*✏️ Editar campeões/.test(lastToast(e1)) && !/peça a um administrador/.test(lastToast(e1)), { toasts: e1.calls.toasts });
   const e2 = makeEnv({ store: { [CH('c1')]: ACTIVE(), [TT('beto')]: TDOC('Beto', [ENTRY('cA', '2026-09-18', 'azul'), ENTRY('c1', '2026-12-08', 'preto', 1)]) } }); e2.st.modal = regModal([P('Beto', 0.5)]);
   await e2.api.saveChampion();
   const t2 = e2.store.get(TT('beto'));
   check('se o documento do jogador já tem uma entrada DESTE campeonato (resto de uma tentativa antiga), ela é trocada e não repetida: sobra uma só, com o peso novo, e o total é refeito', t2.entries.filter(x => x.champId === 'c1').length === 1 && t2.entries.find(x => x.champId === 'c1').weight === 0.5 && t2.titles === 1.5 && t2.entries.length === 2, t2);
+
+  const e3 = makeEnv({ store: { [CH('c1')]: ACTIVE(), [TT('beto')]: TDOC('Beto', [ENTRY('cA', '2026-09-18', 'azul'), ENTRY('c1', '2026-12-08', 'preto', 1)]), [TT('diego')]: TDOC('Diego', [ENTRY('cB', '2026-11-24', 'verde')]) } }); e3.st.modal = regModal([P('Beto'), P('Diego')]);
+  await e3.api.saveChampion();
+  check('quem já tem o título deste campeonato certinho no documento (resto de uma tentativa antiga) não é regravado: só o campeonato e o Diego entram na gravação, e o Beto continua com 2 títulos e uma entrada deste campeonato', J(writesOf(e3.log).map(w => w[0] + ' ' + w[1].split('/').pop())) === J(['update c1', 'update diego']) && e3.store.get(TT('beto')).titles === 2 && e3.store.get(TT('beto')).entries.length === 2 && e3.store.get(TT('diego')).titles === 2, writesOf(e3.log).map(w => w[0] + ' ' + w[1]));
 
   // ══ 6. REGISTRAR: PLANO GRATUITO, VOTAÇÃO E CAMPEONATO ANTIGO ═════════════════════════════════════════════════════════════
   const f = makeEnv({ store: { [CH('c1')]: ACTIVE({ freeMode: true }), [TT('beto')]: TDOC('Beto', [ENTRY('cA', '2026-09-18', 'azul')]) }, champs: [ACTIVE({ freeMode: true })] }); f.st.modal = regModal([P('Beto'), P('Lucas')]);
@@ -191,19 +222,17 @@ const plain = s => s.replace(/<\/(?:td|th|tr|p|li|div|h3|h2|ul|table)>/gi, ' ').
   const noAct = makeEnv({ champs: [] }); noAct.st.modal = regModal([P('Beto')]); await noAct.api.saveChampion();
   check('sem campeonato em andamento (e sem id) não há o que registrar: nada é gravado', noAct.log.tx === 0 && noAct.calls.toasts.length === 0);
 
-  // ══ 7. A JANELA PARA QUEM NÃO É ADMIN ═════════════════════════════════════════════════════════════════════════════════════
+  // ══ 7. A JANELA E O BOTÃO SÃO IGUAIS PARA TODOS ═══════════════════════════════════════════════════════════════════════════
   const m1 = makeEnv({ admin: false }); m1.st.modal = regModal(m1.api.defPlayers());
   const hN = m1.api.mChamp();
-  check('quem não é admin, ao abrir a janela de registrar, vê só o aviso: o time campeão, "quem registra é o administrador", o botão Entendi (que fecha) e NENHUM campo nem "Salvar e Concluir"', /🏆/.test(hN) && /Preto/.test(hN) && /Quem registra os jogadores campeões é o <b>administrador<\/b> da liga/.test(hN) && /Ranking de títulos/.test(hN) && /onclick="closeModal\(\)">Entendi<\/button>/.test(hN) && /<div class="overlay" onclick="closeModal\(\)">\s*<div class="sheet" onclick="event\.stopPropagation\(\)">/.test(hN) && !/player-input|Salvar e Concluir|saveChampion|class="player-row"/.test(hN), hN);
   const m2 = makeEnv(); m2.st.modal = regModal(m2.api.defPlayers());
   const hA = m2.api.mChamp();
-  check('o admin continua vendo o formulário de sempre: 5 linhas, "Salvar e Concluir" e "Fechar (salvar depois)", sem o aviso', (hA.match(/class="player-row"/g) || []).length === 5 && /Salvar e Concluir/.test(hA) && /Fechar \(salvar depois\)/.test(hA) && !/Entendi|Quem registra os jogadores campeões é o/.test(hA));
+  check('quem não é admin vê a MESMA janela de registrar do admin: o time campeão, o formulário com 5 linhas, "Salvar e Concluir" e "Fechar (salvar depois)", sem aviso de "só o administrador" e sem botão "Entendi"', /🏆/.test(hN) && /Preto/.test(hN) && (hN.match(/class="player-row"/g) || []).length === 5 && /Salvar e Concluir/.test(hN) && /Fechar \(salvar depois\)/.test(hN) && !/Entendi|administrador/.test(hN) && hN === hA, hN.slice(0, 400));
   const m3 = makeEnv({ admin: false }); m3.st.modal = { type: 'saving' };
-  check('a tela "Salvando..." e as outras janelas não mudam para quem não é admin', /Salvando\.\.\./.test(m3.api.mChamp()) && (() => { m3.st.modal = { type: 'outra' }; return m3.api.mChamp() === ''; })());
-  const m4 = makeEnv(); m4.api.openChampionEdit('nada'); const m5 = makeEnv({ champs: [ACTIVE({ status: 'completed', champion: 'preto', champion_players: [P('Ana')] })] }); m5.api.openChampionEdit('c1');
-  const m6 = makeEnv({ admin: false, champs: [ACTIVE({ status: 'completed', champion: 'preto', champion_players: [P('Ana')] })] }); m6.st.modal = { type: 'champion', edit: true, champId: 'c1', champion: 'preto', players: [P('Ana')], sig: '' };
-  check('a janela de EDITAR campeões (só admin) segue como era: formulário com ✏️ e "Salvar alterações"; o aviso é só da janela de REGISTRAR (um não admin que forçasse a edição vê o formulário, e o salvar dela recusa)', m5.st.modal.edit === true && /✏️/.test(m5.api.mChamp()) && /Salvar alterações/.test(m5.api.mChamp()) && !/Entendi/.test(m5.api.mChamp()) && /Salvar alterações/.test(m6.api.mChamp()) && !/Entendi/.test(m6.api.mChamp()));
-  check('no código, o botão "🏆 Registrar Jogadores Campeões" da tela do campeonato é só do admin; os outros veem "Falta o administrador registrar os jogadores campeões…" (sem botão)', /html\+=isAdmin\(\)\n      \? `<button class="btn btn-gold" onclick="openChampModal\(\)">🏆 Registrar Jogadores Campeões<\/button>`\n      : `<div style="[^"]*">🏆 Falta o administrador registrar os jogadores campeões para finalizar o campeonato\.<\/div>`;/.test(html));
+  check('a tela "Salvando..." e as outras janelas não mudam', /Salvando\.\.\./.test(m3.api.mChamp()) && (() => { m3.st.modal = { type: 'outra' }; return m3.api.mChamp() === ''; })());
+  const m5 = makeEnv({ champs: [ACTIVE({ status: 'completed', champion: 'preto', champion_players: [P('Ana')] })] }); m5.api.openChampionEdit('c1');
+  check('a janela de EDITAR campeões (só admin) segue como era: formulário com ✏️ e "Salvar alterações"', m5.st.modal.edit === true && /✏️/.test(m5.api.mChamp()) && /Salvar alterações/.test(m5.api.mChamp()) && !/Entendi/.test(m5.api.mChamp()));
+  check('no código, o botão "🏆 Registrar Jogadores Campeões" da tela do campeonato é de todos (sem checar admin) e os avisos "Falta o administrador registrar…" e "Quem registra os jogadores campeões é o administrador" não existem mais', /html\+=`<button class="btn btn-gold" onclick="openChampModal\(\)">🏆 Registrar Jogadores Campeões<\/button>`;/.test(html) && !/Falta o administrador registrar/.test(html) && !/Quem registra os jogadores campeões é o <b>administrador<\/b>/.test(html));
 
   // ══ 8. CONFERIR OS TÍTULOS: O QUE O RANKING DEVERIA TER ═══════════════════════════════════════════════════════════════════
   const E0 = makeEnv(), A = E0.api;
@@ -364,14 +393,40 @@ const plain = s => s.replace(/<\/(?:td|th|tr|p|li|div|h3|h2|ul|table)>/gi, ' ').
   await B.api.applyTitlesCheck();
   check('uma conferência grande (250 jogadores) é gravada em lotes de 100 (3 transações), todos acertados', rowsB === 250 && B.log.tx === 3 && J(B.log.commits.map(c => c.length)) === '[100,100,50]' && [...B.store.keys()].length === 250 && B.store.get(TT('jogador_249')).titles === 1 && /acertado: 250 jogadores/.test(lastToast(B)), B.log.commits.map(c => c.length));
 
-  // ══ 13. NO CÓDIGO: A TELA, AS REGRAS, O MANUAL E O CI ═════════════════════════════════════════════════════════════════════
+  // ══ 13. DO APP AO SERVIDOR, PONTA A PONTA: O CASO REAL DE 08/12/2026 ═════════════════════════════════════════════════════════
+  const preReal = () => { const s = REAL_STORE(); delete s[TT('marcelo')]; return { ...s, [CH('cC')]: ACTIVE({ id: 'cC' }) }; }; // o Ranking de ANTES do registro de 08/12: ninguém tinha o título de 08/12
+  const listaReal = () => [P('Xande'), P('Marcelo'), P('Lucas'), P('Diego'), P('Beto')];
+  const real1 = makeEnv({ admin: false, champs: [ACTIVE({ id: 'cC' })], store: preReal() }); real1.st.modal = regModal(listaReal());
+  await real1.api.saveChampion();
+  const ranking1 = () => [...real1.store.entries()].filter(([k]) => k.includes('/player_titles/')).map(([k, v]) => [k.split('/').pop(), v.titles]);
+  check('o caso real, passo 1: um jogador que NÃO é admin registra os 5 campeões: o campeonato fica finalizado e o Ranking continua como estava (era exatamente o defeito: ninguém completava o Ranking)', real1.store.get(CH('cC')).status === 'completed' && J(ranking1()) === '[["beto",0.5],["ana",2],["diego",1],["lucas",1]]', ranking1());
+  const sv = await lib.syncChampionTitles(real1.serverDb, { leagueId: 'L1', champId: 'cC' });
+  refreshRanks(real1);
+  check('o caso real, passo 2: o servidor completa o Ranking (5 jogadores na lista, 5 gravados): Beto 1½, Diego 2, Lucas 2, Xande 1 e Marcelo 1; Ana, que não é desse campeonato, fica em 2', J(sv) === J({ skipped: false, players: 5, written: 5, truncated: false }) && J(Object.fromEntries(ranking1())) === J({ beto: 1.5, ana: 2, diego: 2, lucas: 2, xande: 1, marcelo: 1 }), { sv, ranking: ranking1() });
+  check('o caso real, passo 3: a conferência do app, olhando TODOS os campeonatos finalizados (08/12, 24/11 e 18/09), não acha nenhuma diferença no Ranking', real1.api.titlesAudit(REAL_CHAMPS(), real1.st.ranks).length === 0, real1.api.titlesAudit(REAL_CHAMPS(), real1.st.ranks).map(x => [x.name, x.from, x.to]));
+  const svAgain = await lib.syncChampionTitles(real1.serverDb, { leagueId: 'L1', champId: 'cC' });
+  check('o servidor rodando de novo (o gatilho disparou duas vezes, por exemplo) não muda nada: 0 gravados e o Ranking igual', svAgain.written === 0 && J(Object.fromEntries(ranking1())) === J({ beto: 1.5, ana: 2, diego: 2, lucas: 2, xande: 1, marcelo: 1 }));
+  const real2 = makeEnv({ admin: true, champs: [ACTIVE({ id: 'cC' })], store: preReal() }); real2.st.modal = regModal(listaReal());
+  await real2.api.saveChampion();
+  refreshRanks(real2);
+  check('o mesmo registro feito pelo ADMIN: o app dele grava o campeonato e o Ranking juntos (a conferência não acha diferença na hora, sem esperar o servidor)', real2.store.get(CH('cC')).status === 'completed' && real2.log.tx === 1 && real2.api.titlesAudit(REAL_CHAMPS(), real2.st.ranks).length === 0 && real2.store.get(TT('xande')).titles === 1 && real2.store.get(TT('beto')).titles === 1.5 && real2.calls.toasts.length === 0, { toasts: real2.calls.toasts, audit: real2.api.titlesAudit(REAL_CHAMPS(), real2.st.ranks).length });
+  const before2 = clone([...real2.store.entries()]);
+  const sv2 = await lib.syncChampionTitles(real2.serverDb, { leagueId: 'L1', champId: 'cC' });
+  check('...e o servidor, quando o gatilho dispara depois, vê tudo certo e NÃO grava nada (sem título em dobro)', sv2.written === 0 && J([...real2.store.entries()]) === J(before2), sv2);
+  const real3 = makeEnv({ admin: false, champs: [ACTIVE({ id: 'cC' })], store: preReal() }); real3.st.modal = regModal(listaReal()); real3.ctl.failCommit = true;
+  await real3.api.saveChampion();
+  check('se a gravação do campeonato falha (sem conexão) nada é gravado: o campeonato continua em andamento, a janela volta como estava e o servidor não tem o que completar (o gatilho só age com a lista registrada)', real3.store.get(CH('cC')).status === 'active' && lib.shouldSync(ACTIVE({ id: 'cC' }), real3.store.get(CH('cC'))) === false && real3.st.modal.type === 'champion' && /^Erro ao salvar campeão: sem conexão$/.test(lastToast(real3)));
+
+  // ══ 14. NO CÓDIGO: A TELA, AS REGRAS, O MANUAL E O CI ═════════════════════════════════════════════════════════════════════
   check('o Painel Admin tem o botão "🧮 Conferir os títulos" logo depois do "🧹 Limpar títulos órfãos" (Ações)', /<button onclick="cleanOrphanTitles\(\)" class="btn btn-ghost"[^>]*>\s*🧹 Limpar títulos órfãos\s*<\/button>\s*<button onclick="openTitlesCheck\(\)" class="btn btn-ghost"[^>]*>\s*🧮 Conferir os títulos\s*<\/button>/.test(html));
   check('a janela da conferência entra na lista de janelas desenhadas (logo depois do Painel Admin)', html.includes('+mAdminPanel()+mTitlesCheck()+mMjTeamDetail()'));
-  check('o registrar trava o admin logo depois do encaminhamento da edição e antes de ler ou gravar qualquer coisa, e grava numa transação (não mais o campeonato primeiro e os títulos depois, um a um)', /if \(st\.modal\.edit\) return saveChampionEdit\(\);[^\n]*\n\n(?:  \/\/[^\n]*\n)+  if \(!isAdmin\(\)\) \{ toast\('Só o administrador registra os jogadores campeões[^\n]*return; \}\n\n  const snap = JSON\.parse/.test(html) && /await DB\.runTransaction\(async tx => \{\n      const ref = ldoc\(`championships\/\$\{champId\}`\);/.test(saveCode) && !/await ldoc\(`championships\/\$\{champId\}`\)\.update\(upd\)/.test(saveCode) && !/await pref\.(?:update|set)\(/.test(saveCode));
-  check('as regras do Firestore continuam deixando só o admin gravar o Ranking de títulos (é por isso que só o admin registra)', /match \/leagues\/\{leagueId\}\/player_titles\/\{docId\} \{\n      allow read: if isLeagueActiveUser\(leagueId\);\n      allow write: if isLeagueAdmin\(leagueId\);\n    \}/.test(rules));
+  check('o registrar NÃO tem trava de admin (qualquer jogador registra): o campeonato (e, só para o admin, os títulos) vão numa transação só, não mais o campeonato primeiro e os títulos depois, um a um', !/if \(!isAdmin\(\)\)/.test(saveCode) && !/Só o administrador registra/.test(saveCode) && /const admin = isAdmin\(\);/.test(saveCode) && /await DB\.runTransaction\(async tx => \{\n      const ref = ldoc\(`championships\/\$\{champId\}`\);/.test(saveCode) && !/await ldoc\(`championships\/\$\{champId\}`\)\.update\(upd\)/.test(saveCode) && !/await pref\.(?:update|set)\(/.test(saveCode));
+  check('só o admin lê e grava o Ranking (quem não é admin nem lê os documentos de títulos), a conta é a do titlesFixDoc (a mesma do servidor e da conferência, não mais o championTitleChange) e quem não é admin recebe o aviso verde', /if \(admin && !cur\.freeMode\) for \(const p of players\)/.test(saveCode) && /titlesFixDoc\(\{ name: p\.name, entries: \[\{ date: champDate, weight: p\.weight, team: champTeam, champId \}\] \}/.test(saveCode) && !/championTitleChange\(/.test(saveCode) && /if \(!admin && !freeChamp\) toast\('Campeões registrados! Os títulos entram no Ranking em instantes\.', 'ok'\);/.test(saveCode));
+  check('as regras do Firestore continuam deixando só o admin gravar o Ranking de títulos (é por isso que o servidor completa o Ranking quando um jogador comum registra os campeões)', /match \/leagues\/\{leagueId\}\/player_titles\/\{docId\} \{\n      allow read: if isLeagueActiveUser\(leagueId\);\n      allow write: if isLeagueAdmin\(leagueId\);\n    \}/.test(rules));
+  check('o servidor tem o gatilho syncChampionTitles (functions/index.js) e a conta fica em functions/champion-titles.js (testes em champion-titles-test.js)', /exports\.syncChampionTitles = onDocumentWritten\(/.test(indexJs) && /require\("\.\/champion-titles"\)/.test(indexJs) && typeof lib.syncChampionTitles === 'function' && typeof lib.shouldSync === 'function');
   const secR = (() => { const i = manual.indexOf('id="registrar-campeoes"'); return i < 0 ? '' : manual.slice(i, manual.indexOf('<h3', i + 30)); })();
   const pr = plain(secR);
-  check('manual (seção 03): "Quem registra os campeões" diz que só o admin registra, o aviso para os outros, tudo ou nada, sem repetir jogador, uma vez só (com o caminho para editar) e o que acontecia antes', /Só o admin registra/.test(pr) && /vê um aviso para chamar um administrador/.test(pr) && /ou grava tudo, ou nada/.test(pr) && /não pode aparecer duas vezes/.test(pr) && /Um campeonato já registrado não é registrado de novo/.test(pr) && /✏️ Editar campeões/.test(pr) && /títulos faltando no Ranking/.test(pr) && /🧮 Conferir os títulos/.test(pr), pr.slice(0, 900));
+  check('manual (seção 03): "Quem registra os campeões" diz que qualquer jogador registra (mudar a lista é do admin), que o servidor atualiza o Ranking sozinho (com o aviso), tudo ou nada, sem repetir jogador, uma vez só (o admin edita) e o que acontecia antes', /Qualquer jogador da liga pode registrar/.test(pr) && !/Só o admin registra/.test(pr) && /mudar a lista depois de registrada, no Histórico, é com o admin/.test(pr) && /O Ranking de títulos se atualiza sozinho/.test(pr) && /o servidor põe o título de cada campeão no Ranking em poucos segundos/.test(pr) && /Se quem registra é admin, o app dele grava o campeonato e os títulos juntos/.test(pr) && /Campeões registrados! Os títulos entram no Ranking em instantes\./.test(pr) && /ou grava tudo, ou nada/.test(pr) && /não pode aparecer duas vezes/.test(pr) && /Um campeonato já registrado não é registrado de novo/.test(pr) && /o admin usa ✏️ Editar campeões/.test(pr) && /títulos faltando no Ranking/.test(pr) && /🧮 Conferir os títulos/.test(pr), pr.slice(0, 1400));
   check('manual: a seção "Quem registra os campeões" vem antes de "Corrigir os campeões depois de finalizado" e liga para a conferência', manual.indexOf('id="registrar-campeoes"') > 0 && manual.indexOf('id="registrar-campeoes"') < manual.indexOf('id="editar-campeoes"') && /href="#conferir-titulos"/.test(secR));
   const secC = (() => { const i = manual.indexOf('id="conferir-titulos"'); return i < 0 ? '' : manual.slice(i, manual.indexOf('<h3', i + 30)); })();
   const pc = plain(secC);
@@ -379,8 +434,11 @@ const plain = s => s.replace(/<\/(?:td|th|tr|p|li|div|h3|h2|ul|table)>/gi, ' ').
   check('manual: não conta nada de uma liga específica (sem nomes de jogadores nem datas reais nos exemplos de títulos)', !/Xande|Diego|Lucas|Marcelo/.test(pr + pc) && !/mxfc8gijsg7ap/.test(manual));
   const stepM = /- name: (Testes do app \(registrar os campeões e conferir o Ranking de títulos[^\n]*)\n\s+working-directory: functions\n\s+run: node test\/client-champion-register-test\.js/.exec(ci);
   check('CI: o teste do registrar os campeões e da conferência roda (passo "Testes do app (registrar os campeões …)" executando test/client-champion-register-test.js, sem ": " no nome)', !!stepM && !/: /.test(stepM[1]), stepM && stepM[1]);
+  const stepS = /- name: (Testes do servidor \(Ranking de títulos[^\n]*)\n\s+working-directory: functions\n\s+run: node test\/champion-titles-test\.js/.exec(ci);
+  check('CI: o teste do servidor (gatilho do Ranking de títulos) roda logo depois, sem ": " no nome', !!stepS && !/: /.test(stepS[1]) && ci.indexOf('node test/client-champion-register-test.js') < ci.indexOf('node test/champion-titles-test.js'), stepS && stepS[1]);
   check('CI: o rótulo do passo do sorteio diz "os 2 modos do botão Sortear" (sobraram 2 botões; o "3 modos" era resto do item 52)', /os 2 modos do botão Sortear/.test(ci) && !/os 3 modos do botão Sortear/.test(ci));
 
   console.log(fails ? `\n${fails} falha(s)` : '\nTodos os testes passaram');
+  finished = true;
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.log('FALHOU com erro:', e && e.stack || e); process.exit(1); });

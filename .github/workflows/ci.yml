@@ -287,9 +287,13 @@ jobs:
         working-directory: functions
         run: node test/client-champion-edit-test.js
 
-      - name: Testes do app (registrar os campeões e conferir o Ranking de títulos - só o admin registra, o campeonato e os títulos numa só transação, tudo ou nada, a conferência do Painel Admin que acerta o título que faltou, o total que só muda pelo que foi acertado, manual e regras)
+      - name: Testes do app (registrar os campeões e conferir o Ranking de títulos - qualquer jogador registra, o admin grava o campeonato e os títulos numa só transação, quem não é admin grava só o campeonato e o servidor completa o Ranking, tudo ou nada, a conferência do Painel Admin que acerta o título que faltou, o total que só muda pelo que foi acertado, manual e regras)
         working-directory: functions
         run: node test/client-champion-register-test.js
+
+      - name: Testes do servidor (Ranking de títulos - o gatilho que completa os títulos quando a lista de campeões é registrada, a mesma conta do app em milhares de casos, tudo ou nada, sem título em dobro, app antigo gravando durante e depois da espera)
+        working-directory: functions
+        run: node test/champion-titles-test.js
 
       - name: Testes do app (a ordem dos jogos - ninguém joga duas vezes seguidas em 5 e 6 times e nos grupos, 4 times no mínimo possível de 2 repetições, ida e volta, mandante e visitante equilibrados, a prova por todas as ordens e manual)
         working-directory: functions

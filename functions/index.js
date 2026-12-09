@@ -14,6 +14,7 @@ const { recoverFreeChampionships: recoverFree, isLeagueFreeNow } = require("./re
 const { syncEmailCopies, parseNewEmail, oobCodeOf, changeEmailUrl, changeEmailMessage, changeNoticeMessage, passwordNoticeMessage } = require("./account-email");
 const starVotes = require("./star-votes");
 const rivalLib = require("./rival");
+const championTitles = require("./champion-titles");
 // FieldValue e FieldPath vêm do módulo moderno: no emulador, "admin.firestore" perde as propriedades estáticas.
 const { FieldValue, FieldPath } = require("firebase-admin/firestore");
 
@@ -235,6 +236,27 @@ exports.enforceFreeModeNoGoals = onDocumentWritten(
       await after.ref.update({ matches: cleaned });
       logger.warn(`Removidos dados de gol de campeonato freeMode ${event.params.champId} na liga ${event.params.leagueId}`);
     }
+  }
+);
+
+// ── 1c. Ranking de títulos: o servidor completa o que o app de quem não é admin não pôde gravar (item 53, 09/12/2026) ──────────────────
+// QUALQUER jogador da liga registra os campeões de um campeonato em andamento (o app grava o campeonato como finalizado, com a lista champion_players), mas o Ranking de
+// títulos (player_titles) as regras só deixam o ADMIN gravar. Antes, quem não era admin deixava o campeonato ENCERRADO e o Ranking SEM os títulos (caso real de 08/12/2026:
+// 4 dos 5 campeões ficaram sem o título). Este gatilho roda quando a lista de campeões ACABOU de ser registrada e põe no Ranking o título de cada campeão que ainda não
+// está lá (Admin SDK, que não passa pelas regras). Edição do histórico (campeonato que já tinha lista) não dispara: isso só o admin muda, e o app dele acerta o Ranking na
+// própria transação. É idempotente: o título é identificado pelo champId, então rodar de novo (ou depois do app do admin) não soma em dobro. A conta está em champion-titles.js.
+const CHAMPION_TITLES_WAIT_MS = 5000;
+exports.syncChampionTitles = onDocumentWritten(
+  "leagues/{leagueId}/championships/{champId}",
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!championTitles.shouldSync(before, after)) return;
+    const { leagueId, champId } = event.params;
+    // Espera um pouco: um app ANTIGO (aberto antes desta mudança) ainda grava os títulos sozinho logo depois de finalizar; esperar evita a gravação em dobro.
+    await new Promise(resolve => setTimeout(resolve, CHAMPION_TITLES_WAIT_MS));
+    const r = await championTitles.syncChampionTitles(db, { leagueId, champId });
+    console.log(`títulos do campeonato ${champId} em ${leagueId}: ${r.skipped ? "nada a gravar" : `${r.written} de ${r.players} jogador(es) gravados${r.truncated ? ` (a lista passava de ${championTitles.MAX_PLAYERS} jogadores: o resto ficou de fora)` : ""}`}`);
   }
 );
 

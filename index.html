@@ -5535,10 +5535,6 @@ async function saveChampion() {
   });
   if (st.modal.edit) return saveChampionEdit(); // "✏️ Editar campeões": campeonato já finalizado (item 49)
 
-  // Registrar os campeões é coisa do ADMINISTRADOR: o Ranking de títulos (player_titles) só aceita gravação dele. Antes o campeonato era dado como finalizado primeiro e só depois o Ranking era gravado,
-  // jogador por jogador: quem não era admin (ou uma conexão que caía no meio) deixava o campeonato ENCERRADO e o Ranking SEM os títulos, e nenhum botão consertava (caso real de 08/12/2026).
-  if (!isAdmin()) { toast('Só o administrador registra os jogadores campeões (o Ranking de títulos é dele). Avise um administrador.'); return; }
-
   const snap = JSON.parse(JSON.stringify(st.modal));
 
   let champId, champDate;
@@ -5562,15 +5558,22 @@ async function saveChampion() {
   try {
     const champTeam = snap.champion;
     const prevChamp = (st.champs||[]).find(c=>c.id===champId);
-    // UMA transação: o campeonato vira "finalizado" e o título de cada campeão entra no Ranking juntos; se algo falhar, nada é gravado (e dá para tentar de novo)
+    const admin = isAdmin();
+    let freeChamp = false;
+    // QUALQUER jogador da liga registra os campeões; o Ranking de títulos (player_titles), pelas regras, só o ADMIN grava. Numa UMA transação o campeonato vira "finalizado" e, se quem registra é admin,
+    // o título de cada campeão entra no Ranking junto (se algo falhar, nada é gravado e dá para tentar de novo). Quem não é admin grava só o campeonato e o servidor (gatilho syncChampionTitles, em
+    // functions/champion-titles.js) completa o Ranking logo em seguida. Antes o campeonato era finalizado primeiro e o Ranking só depois, jogador por jogador (caso real de 08/12/2026: faltaram 4 dos 5 títulos).
     await DB.runTransaction(async tx => {
       const ref = ldoc(`championships/${champId}`);
       const cs = await tx.get(ref);
       const cur = cs.exists ? cs.data() : null;
       if (!cur) throw new Error('Campeonato não encontrado.');
-      if (cur.status === 'completed' && (cur.champion_players||[]).length) throw new Error('Os campeões deste campeonato já foram registrados. Para mudar a lista, use ✏️ Editar campeões no Histórico.');
+      if (cur.status === 'completed' && (cur.champion_players||[]).length) throw new Error(admin
+        ? 'Os campeões deste campeonato já foram registrados. Para mudar a lista, use ✏️ Editar campeões no Histórico.'
+        : 'Os campeões deste campeonato já foram registrados. Para mudar a lista, peça a um administrador (✏️ Editar campeões, no Histórico).');
+      freeChamp = !!cur.freeMode;   // se a transação rodar de novo por conflito, vale a última rodada
       const titles = [];
-      if (!cur.freeMode) for (const p of players) { const k = playerKey(p.name); titles.push([k, p, await tx.get(ldoc(`player_titles/${k}`))]); } // todas as leituras ANTES das gravações
+      if (admin && !cur.freeMode) for (const p of players) { const k = playerKey(p.name); titles.push([k, p, await tx.get(ldoc(`player_titles/${k}`))]); } // todas as leituras ANTES das gravações
       const upd = {status:'completed', champion:champTeam, champion_players:players};
       if (prevChamp && cur.status!=='completed' && !cur.voting) {
         const vs = votingSnapshotFor(prevChamp);
@@ -5578,14 +5581,16 @@ async function saveChampion() {
       }
       tx.update(ref, upd);
       for (const [k, p, s] of titles) {
-        // com "oldP" a entrada deste campeonato, se já existir no documento do jogador, é TROCADA e não repetida
-        const ch = championTitleChange({ id: champId, date: champDate, champion: champTeam }, s.exists ? s.data() : null, p, p);
+        // a mesma conta do servidor e do "🧮 Conferir os títulos": o título é identificado pelo champId (a entrada deste campeonato, se já estiver no documento do jogador, não é repetida) e o total só muda pelo que entrou
+        const fix = titlesFixDoc({ name: p.name, entries: [{ date: champDate, weight: p.weight, team: champTeam, champId }] }, s.exists ? s.data() : null);
+        if (!fix.changed) continue;
         const dref = ldoc(`player_titles/${k}`);
-        if (ch.op === 'set') tx.set(dref, ch.data); else if (ch.op === 'update') tx.update(dref, ch.data);
+        if (s.exists) tx.update(dref, fix.doc); else tx.set(dref, fix.doc);
       }
     });
     st.modal = {type:'champSummary', champId};
     render();
+    if (!admin && !freeChamp) toast('Campeões registrados! Os títulos entram no Ranking em instantes.', 'ok');
   } catch(e) {
     st.modal = snap;
     render();
@@ -7168,9 +7173,7 @@ function renderChamp(champ, editable=false) {
     }
   }
   if (editable && status==='active' && (finM?.played || (champ.noFinal && !chmpTeam && noFinalComplete(champ))))
-    html+=isAdmin()
-      ? `<button class="btn btn-gold" onclick="openChampModal()">🏆 Registrar Jogadores Campeões</button>`
-      : `<div style="margin:10px 0 0;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--s2);font-size:13px;color:var(--text2);line-height:1.5;text-align:center">🏆 Falta o administrador registrar os jogadores campeões para finalizar o campeonato.</div>`;
+    html+=`<button class="btn btn-gold" onclick="openChampModal()">🏆 Registrar Jogadores Campeões</button>`;
   if (isAdmin() && !thirdM && chmpTeam && teams.length>=4 && !champ.noFinal)
     html+=`<button class="btn btn-ghost" onclick="addThirdPlaceRetro('${champ.id}')" style="margin-top:6px;font-size:12px">🥉 Adicionar disputa de 3º lugar</button>`;
 
@@ -7974,19 +7977,6 @@ function mChamp() {
   const players=m.players||defPlayers();
   const edit=!!m.edit;                                              // "✏️ Editar campeões" (item 49): o campeonato já está finalizado
   const ec=edit?st.champs.find(c=>c.id===m.champId):null;
-  // Registrar os campeões grava no Ranking de títulos, que só o administrador pode mexer: quem não é admin vê o aviso (o formulário só o admin preenche)
-  if(!edit&&!isAdmin()) return `<div class="overlay" onclick="closeModal()">
-    <div class="sheet" onclick="event.stopPropagation()">
-      <div class="sheet-handle"></div>
-      <div class="champ-modal-hdr">
-        <div style="font-size:40px">🏆</div>
-        <div class="champ-modal-name" style="color:${ct.c}">${ct.l}</div>
-        <div class="champ-modal-sub">Time campeão!</div>
-      </div>
-      <div style="font-size:13px;color:var(--text2);line-height:1.6;margin:0 4px 14px;text-align:center">Quem registra os jogadores campeões é o <b>administrador</b> da liga, porque é ele quem atualiza o Ranking de títulos. Avise um administrador para tocar em <b>🏆 Registrar Jogadores Campeões</b> nesta tela.</div>
-      <button class="btn btn-gold" onclick="closeModal()">Entendi</button>
-    </div>
-  </div>`;
   return `<div class="overlay">
     <div class="sheet" onclick="event.stopPropagation()">
       <div class="sheet-handle"></div>
