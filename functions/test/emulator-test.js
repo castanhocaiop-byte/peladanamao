@@ -872,7 +872,11 @@ const CLOUDINARY = 'https://res.cloudinary.com/fwtyio7l/image/upload/v1/teste.jp
     await S('leagues/lr/championships/c2', freeChamp('2026-09-10', { champion: 'verde', champion_players: [{ name: ' Ana ', weight: 1 }, { name: 'Caio', weight: 1 }] }));
     await S('leagues/lr/championships/c3', { date: '2026-09-17', status: 'active', freeMode: true, teams: ['azul', 'verde'], format: 2, matches: [] });
     await S('leagues/lr/championships/n1', freeChamp('2026-08-01', { freeMode: false, champion: 'amarelo' }));
-    await S('leagues/lr/player_titles/ana', { name: 'Ana', titles: 2, last_date: '2026-08-01', entries: [{ date: '2026-07-01', weight: 1, team: 'azul', champId: 'x1' }, { date: '2026-08-01', weight: 1, team: 'azul', champId: 'x2' }] });
+    // O n1 é um campeonato normal com campeões. O gatilho syncChampionTitles (que espera 5 s antes de agir) põe no Ranking o título de um campeonato quando a lista de campeões ACABA de ser
+    // registrada; se o Ranking nascesse SEM o n1, o gatilho o completaria no meio do teste (numa máquina lenta, depois dos 5 s) e mudaria os números que as verificações abaixo esperam.
+    // Por isso o Ranking já nasce com o n1, como na vida real e igual ao que o gatilho gravaria: se ele rodar a qualquer momento não há nada a mudar e o resultado não depende do tempo.
+    await S('leagues/lr/player_titles/ana', { name: 'Ana', titles: 3, last_date: '2026-08-01', entries: [{ date: '2026-07-01', weight: 1, team: 'azul', champId: 'x1' }, { date: '2026-08-01', weight: 1, team: 'azul', champId: 'x2' }, { date: '2026-08-01', weight: 1, team: 'amarelo', champId: 'n1' }] });
+    await S('leagues/lr/player_titles/beto_silva', { name: 'Beto Silva', titles: 0.5, last_date: '2026-08-01', entries: [{ date: '2026-08-01', weight: 0.5, team: 'amarelo', champId: 'n1' }] });
     await S('leagues/ls', { name: 'Liga S', ownerId: U.admB.uid, trialEndsAt: past(20), subscriptionActiveUntil: future(30) });
     await S('leagues/ls/championships/o1', freeChamp('2026-09-03'));
     for (const lg of ['lp', 'lq']) {
@@ -893,7 +897,7 @@ const CLOUDINARY = 'https://res.cloudinary.com/fwtyio7l/image/upload/v1/teste.jp
       check(`recuperar: ${quem} → permissão negada`, r.status === 403 && r.error.status === 'PERMISSION_DENIED', r.raw);
     }
     r = await callFn('recoverFreeChampionships', U.admA.token, { liga: 'lr' });
-    check('recuperar: admin, mas a liga está no plano gratuito (teste acabou, sem assinatura) → pré-condição falhou e nada muda', r.status === 400 && r.error.status === 'FAILED_PRECONDITION' && /Assine um plano/.test(r.error.message) && (await ch('lr', 'c1')).freeMode === true && !(await ti('lr', 'beto_silva')), r.raw);
+    check('recuperar: admin, mas a liga está no plano gratuito (teste acabou, sem assinatura) → pré-condição falhou e nada muda', r.status === 400 && r.error.status === 'FAILED_PRECONDITION' && /Assine um plano/.test(r.error.message) && (await ch('lr', 'c1')).freeMode === true && (await ti('lr', 'beto_silva')).entries.length === 1 && (await ti('lr', 'ana')).entries.length === 3, r.raw);
 
     await db.update('owner', 'leagues/lr', { subscriptionPlan: 'annual', subscriptionRenewsAt: future(300), subscriptionActiveUntil: future(301) });
     r = await callFn('recoverFreeChampionships', U.admA.token, { liga: 'lr' });
@@ -901,10 +905,10 @@ const CLOUDINARY = 'https://res.cloudinary.com/fwtyio7l/image/upload/v1/teste.jp
     const [c1, c2, c3, n1] = [await ch('lr', 'c1'), await ch('lr', 'c2'), await ch('lr', 'c3'), await ch('lr', 'n1')];
     check('…cada um perde o freeMode e ganha recoveredFromFree e recoveredAt; o campeonato normal não é tocado', [c1, c2, c3].every(c => c.freeMode === false && c.recoveredFromFree === true && /^\d{4}-\d\d-\d\dT/.test(c.recoveredAt)) && n1.recoveredFromFree === undefined && n1.champion === 'amarelo', { c1, n1 });
     const [ana, beto, caio] = [await ti('lr', 'ana'), await ti('lr', 'beto_silva'), await ti('lr', 'caio')];
-    check('…ranking: Ana de 2 para 4 títulos (c1 e c2), Beto Silva 0,5 (meio título), Caio 1; cada entrada leva o id do campeonato; last_date é o do mais novo', ana.titles === 4 && ana.entries.length === 4 && ana.last_date === '2026-09-10' && beto.titles === 0.5 && beto.entries[0].weight === 0.5 && caio.titles === 1 && ana.entries.slice(2).map(e => e.champId).join() === 'c1,c2' && beto.name === 'Beto Silva', { ana, beto, caio });
+    check('…ranking: Ana de 3 para 5 títulos (entram o c1 e o c2; o n1, que já estava no Ranking, não é contado de novo), Beto Silva de 0,5 para 1 (meio título em cada um), Caio 1; cada entrada leva o id do campeonato; last_date é o do mais novo', ana.titles === 5 && ana.entries.length === 5 && ana.last_date === '2026-09-10' && beto.titles === 1 && beto.entries.length === 2 && beto.entries.map(e => e.weight).join() === '0.5,0.5' && caio.titles === 1 && ana.entries.map(e => e.champId).join() === 'x1,x2,n1,c1,c2' && beto.entries.map(e => e.champId).join() === 'n1,c1' && beto.name === 'Beto Silva', { ana, beto, caio });
     check('…a liga vizinha (de outro admin) continua intacta', (await ch('ls', 'o1')).freeMode === true && !(await ti('ls', 'ana')));
     r = await callFn('recoverFreeChampionships', U.admA.token, { liga: 'lr' });
-    check('…chamar de novo não muda nada (recuperados: 0; Ana continua com 4)', r.status === 200 && r.result.recovered === 0 && (await ti('lr', 'ana')).titles === 4);
+    check('…chamar de novo não muda nada (recuperados: 0; Ana continua com 5)', r.status === 200 && r.result.recovered === 0 && (await ti('lr', 'ana')).titles === 5);
     check('depois de recuperado, o campeonato aceita dados de gol (o gatilho do plano gratuito deixa de apagá-los)', okW(await db.update('owner', 'leagues/lr/championships/c1', { matches: [{ id: 'm1', played: true, home: 'azul', away: 'verde', hs: 2, as: 1, goals: [{ player: 'Ana' }] }] })) && await (async () => { await sleep(1500); const m = (await ch('lr', 'c1')).matches; return m && m[0] && Array.isArray(m[0].goals) && m[0].goals.length === 1; })());
 
     // três pedidos ao mesmo tempo, com transações de verdade: ninguém soma em dobro
