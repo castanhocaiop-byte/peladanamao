@@ -5535,6 +5535,10 @@ async function saveChampion() {
   });
   if (st.modal.edit) return saveChampionEdit(); // "✏️ Editar campeões": campeonato já finalizado (item 49)
 
+  // Registrar os campeões é coisa do ADMINISTRADOR: o Ranking de títulos (player_titles) só aceita gravação dele. Antes o campeonato era dado como finalizado primeiro e só depois o Ranking era gravado,
+  // jogador por jogador: quem não era admin (ou uma conexão que caía no meio) deixava o campeonato ENCERRADO e o Ranking SEM os títulos, e nenhum botão consertava (caso real de 08/12/2026).
+  if (!isAdmin()) { toast('Só o administrador registra os jogadores campeões (o Ranking de títulos é dele). Avise um administrador.'); return; }
+
   const snap = JSON.parse(JSON.stringify(st.modal));
 
   let champId, champDate;
@@ -5548,8 +5552,9 @@ async function saveChampion() {
     champDate = champ.date;
   }
 
-  const players = snap.players.filter(p=>p.name.trim());
-  if (!players.length) { toast('Adicione ao menos um jogador.'); return; }
+  const chk = championEditCheck(snap.players);   // a mesma conferência da edição: sem jogador repetido (o título contaria em dobro), nome válido e a grafia do cadastro
+  if (!chk.ok) { toast(chk.why === 'vazio' ? 'Adicione ao menos um jogador.' : championEditWhy(chk)); return; }
+  const players = chk.list;
 
   st.modal = {type:'saving'};
   render();
@@ -5557,30 +5562,28 @@ async function saveChampion() {
   try {
     const champTeam = snap.champion;
     const prevChamp = (st.champs||[]).find(c=>c.id===champId);
-    const upd = {status:'completed', champion:champTeam, champion_players:players};
-    if (prevChamp && prevChamp.status!=='completed' && !prevChamp.voting) {
-      const vs = votingSnapshotFor(prevChamp);
-      if (vs) upd.voting = vs;
-    }
-    await ldoc(`championships/${champId}`).update(upd);
-
-    const champDocFresh = await ldoc(`championships/${champId}`).get();
-    const isFreeModeChamp = !!champDocFresh.data()?.freeMode;
-    for (const p of (isFreeModeChamp ? [] : players)) {
-      const key = playerKey(p.name.trim());
-      if (!key) continue;
-      const pref = ldoc(`player_titles/${key}`);
-      const ex = await pref.get();
-      const entry = {date:champDate, weight:p.weight, team:champTeam, champId};
-      if (ex.exists) {
-        const d = ex.data();
-        const allEntries = [...(d.entries||[]), entry];
-        const last_date = allEntries.reduce((ld,e)=>e.date>ld?e.date:ld, '');
-        await pref.update({name:p.name.trim(), titles:(d.titles||0)+p.weight, last_date, entries:allEntries});
-      } else {
-        await pref.set({name:p.name.trim(), titles:p.weight, last_date:champDate, entries:[entry]});
+    // UMA transação: o campeonato vira "finalizado" e o título de cada campeão entra no Ranking juntos; se algo falhar, nada é gravado (e dá para tentar de novo)
+    await DB.runTransaction(async tx => {
+      const ref = ldoc(`championships/${champId}`);
+      const cs = await tx.get(ref);
+      const cur = cs.exists ? cs.data() : null;
+      if (!cur) throw new Error('Campeonato não encontrado.');
+      if (cur.status === 'completed' && (cur.champion_players||[]).length) throw new Error('Os campeões deste campeonato já foram registrados. Para mudar a lista, use ✏️ Editar campeões no Histórico.');
+      const titles = [];
+      if (!cur.freeMode) for (const p of players) { const k = playerKey(p.name); titles.push([k, p, await tx.get(ldoc(`player_titles/${k}`))]); } // todas as leituras ANTES das gravações
+      const upd = {status:'completed', champion:champTeam, champion_players:players};
+      if (prevChamp && cur.status!=='completed' && !cur.voting) {
+        const vs = votingSnapshotFor(prevChamp);
+        if (vs) upd.voting = vs;
       }
-    }
+      tx.update(ref, upd);
+      for (const [k, p, s] of titles) {
+        // com "oldP" a entrada deste campeonato, se já existir no documento do jogador, é TROCADA e não repetida
+        const ch = championTitleChange({ id: champId, date: champDate, champion: champTeam }, s.exists ? s.data() : null, p, p);
+        const dref = ldoc(`player_titles/${k}`);
+        if (ch.op === 'set') tx.set(dref, ch.data); else if (ch.op === 'update') tx.update(dref, ch.data);
+      }
+    });
     st.modal = {type:'champSummary', champId};
     render();
   } catch(e) {
@@ -5787,6 +5790,138 @@ async function saveChampionEdit() {
   }
 }
 /* ── fim de Editar os campeões ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+
+/* ── Conferir os títulos (Painel Admin) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   O Ranking de títulos (player_titles/{chave}) tem de ter UMA entrada por título: um jogador por campeonato finalizado em que ele aparece na lista de campeões (champion_players), com o peso 1 ou ½.
+   Quando uma gravação ficava pela metade (caso real de 08/12/2026: o campeonato foi finalizado e a lista de campeões gravada, mas o Ranking só recebeu o título de UM dos 5 campeões) o total de
+   alguns jogadores ficava menor e nenhum botão consertava. "🧮 Conferir os títulos" (só admin) compara a lista de cada campeonato finalizado com o Ranking e mostra quem está diferente; ao confirmar,
+   acerta só essas diferenças, numa transação: entrada que FALTA entra, peso trocado é refeito, entrada repetida do mesmo campeonato sai, e o total do jogador muda SÓ pelo que foi acertado (entra +1
+   ou ½, o peso trocado vale a diferença, a repetida sai). Nada além disso é mexido: entrada de campeonato que não está na lista, registro antigo, um total que as entradas não explicam e quem não
+   aparece na conferência continuam como estão. O campeonato do plano gratuito não conta no Ranking, então não entra. */
+// O que o Ranking DEVERIA ter, pela lista de campeões de cada campeonato finalizado: chave do jogador -> { name, entries: [{ date, weight, team, champId }] }.
+function titlesExpected(champs = st.champs) {
+  const out = new Map();
+  for (const c of (champs || [])) {
+    if (!c || c.status !== 'completed' || c.freeMode || !c.champion || !Array.isArray(c.champion_players)) continue;
+    for (const p of c.champion_players) {
+      const name = String(p?.name || '').trim(), k = playerKey(name);
+      if (!k) continue;
+      const e = out.get(k) || { name, entries: [] };
+      if (!e.entries.some(x => x.champId === c.id)) e.entries.push({ date: c.date, weight: champW(p.weight), team: c.champion, champId: c.id });   // o mesmo jogador 2 vezes na lista do mesmo campeonato conta uma vez
+      out.set(k, e);
+    }
+  }
+  return out;
+}
+// O documento de títulos de um jogador acertado pela lista dos campeonatos: { changed, doc, notes } (doc = { name, titles, last_date, entries }; notes = o que foi acertado, para mostrar).
+function titlesFixDoc(expected, doc) {
+  const sum = l => l.reduce((s, e) => s + champW(e.weight), 0);
+  const entries = (doc?.entries || []).map(e => ({ ...e }));
+  const before = sum(entries);
+  const notes = [];
+  for (const ex of expected.entries) {
+    const same = [];
+    entries.forEach((e, i) => { if (e.champId === ex.champId) same.push(i); });
+    if (same.length) {
+      if (champW(entries[same[0]].weight) !== ex.weight) { entries[same[0]].weight = ex.weight; notes.push({ kind: 'weight', ex }); }
+      for (const i of same.slice(1).reverse()) { entries.splice(i, 1); notes.push({ kind: 'dup', ex }); }
+      continue;
+    }
+    if (entries.some(e => !e.champId && e.date === ex.date && e.team === ex.team && champW(e.weight) === ex.weight)) continue;   // registro antigo, sem champId: o título já está lá
+    entries.push({ ...ex });
+    notes.push({ kind: 'add', ex });
+  }
+  const stored = Number.isFinite(doc?.titles) ? doc.titles : before;                                      // sem total válido guardado (ausente, texto, NaN), vale a soma das entradas
+  const titles = stored - before + sum(entries);                                                          // o total guardado muda só pela diferença acertada
+  const last_date = entries.reduce((d, e) => (e.date > d ? e.date : d), doc?.last_date || '');            // a última data nunca anda para trás
+  const changed = notes.length > 0 || stored !== doc?.titles;
+  return { changed, notes, doc: { name: doc?.name || expected.name, titles, last_date, entries } };
+}
+// A conferência: uma linha por jogador cujo Ranking não bate com a lista dos campeonatos finalizados, em ordem de nome.
+function titlesAudit(champs = st.champs, ranks = st.ranks) {
+  const rows = [];
+  for (const [key, ex] of titlesExpected(champs)) {
+    const cur = (ranks || []).find(r => r.id === key) || null;
+    const fix = titlesFixDoc(ex, cur);
+    if (!fix.changed) continue;
+    rows.push({ key, name: cur?.name || ex.name, from: cur ? Number(cur.titles) || 0 : 0, to: fix.doc.titles, notes: fix.notes, isNew: !cur, doc: fix.doc });
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name, 'pt'));
+}
+function openTitlesCheck() {
+  if (!isAdmin()) { toast('Apenas administradores conferem os títulos.'); return; }
+  st.modal = { type: 'titlesCheck', rows: titlesAudit() };
+  render();
+}
+async function applyTitlesCheck() {
+  const m = st.modal;
+  if (!DB || m?.type !== 'titlesCheck') return;
+  if (!isAdmin()) { toast('Apenas administradores acertam os títulos.'); return; }
+  const rows = m.rows || [];
+  if (!rows.length) { closeModal(); return; }
+  st.modal = { type: 'saving' };
+  render();
+  try {
+    const expected = titlesExpected(st.champs);
+    let fixed = 0;
+    for (let i = 0; i < rows.length; i += 100) {
+      let n = 0;
+      await DB.runTransaction(async tx => {
+        n = 0;   // se houver conflito o Firestore roda a função de novo: a conta recomeça
+        const docs = [];
+        for (const r of rows.slice(i, i + 100)) docs.push([r.key, await tx.get(ldoc(`player_titles/${r.key}`))]);   // todas as leituras ANTES das gravações
+        for (const [k, s] of docs) {
+          const ex = expected.get(k);
+          if (!ex) continue;
+          const fix = titlesFixDoc(ex, s.exists ? s.data() : null);
+          if (!fix.changed) continue;   // outra pessoa já acertou
+          if (s.exists) tx.update(ldoc(`player_titles/${k}`), fix.doc); else tx.set(ldoc(`player_titles/${k}`), fix.doc);
+          n++;
+        }
+      });
+      fixed += n;
+    }
+    st.modal = null;
+    render();
+    toast(fixed ? `✅ Ranking de títulos acertado: ${fixed} jogador${fixed !== 1 ? 'es' : ''}.` : 'Nada precisou ser acertado: o Ranking já estava certo.', 'ok');
+  } catch (e) {
+    st.modal = m;
+    render();
+    toast('Erro ao acertar os títulos: ' + (e?.message || e));
+  }
+}
+// "1½" para 1,5 e "½" para 0,5 (do jeito que o Ranking mostra)
+const titleHalfFmt = n => { const w = Math.floor(n); return n % 1 === 0 ? String(n) : (w ? `${w}½` : '½'); };
+function mTitlesCheck() {
+  const m = st.modal; if (m?.type !== 'titlesCheck') return '';
+  const rows = m.rows || [];
+  const why = r => {
+    const lab = n => `${fdt(n.ex.date)} (${(T[n.ex.team] || { l: n.ex.team }).l})`;
+    const parts = r.notes.map(n => n.kind === 'add' ? `falta o título de ${lab(n)}` : n.kind === 'weight' ? `o peso do título de ${lab(n)} estava errado` : `o título de ${lab(n)} estava repetido`);
+    return parts.length ? parts.join('; ') : 'o total guardado dele estava inválido';
+  };
+  const list = rows.map(r => `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><b style="font-size:14px">${esc(r.name)}</b><span style="font-size:13px;color:var(--text2);white-space:nowrap">${titleHalfFmt(r.from)} → <b style="color:var(--accent)">${titleHalfFmt(r.to)}</b></span></div>
+        <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:3px">${esc(why(r))}</div>
+      </div>`).join('');
+  return `<div class="overlay" onclick="closeModal()">
+    <div class="sheet" onclick="event.stopPropagation()" style="max-width:480px">
+      <div class="sheet-handle"></div>
+      <div style="padding:20px 16px 24px">
+        <div style="text-align:center;margin-bottom:14px">
+          <div style="font-size:26px">🧮</div>
+          <div style="font-size:15px;font-weight:700;margin-top:4px">Conferir os títulos</div>
+          <div style="font-size:13px;color:var(--text2)">${rows.length ? `O Ranking de títulos não bate com a lista de campeões de ${rows.length} jogador${rows.length !== 1 ? 'es' : ''}:` : '✅ Tudo certo: o Ranking de títulos bate com a lista de campeões de todos os campeonatos finalizados.'}</div>
+        </div>
+        ${list}
+        ${rows.length ? `<div style="font-size:11px;color:var(--text3);line-height:1.5;margin:4px 0 14px">Ao acertar, o app grava só essas diferenças, tudo ou nada. Quem não aparece aqui não muda.</div>
+        <button class="btn btn-gold" onclick="applyTitlesCheck()">Acertar o Ranking</button>` : ''}
+        <button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
+      </div>
+    </div>
+  </div>`;
+}
+/* ── fim de Conferir os títulos ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 async function addRegisteredPlayer(name) {
   if (!DB || !name.trim()) return;
@@ -7033,7 +7168,9 @@ function renderChamp(champ, editable=false) {
     }
   }
   if (editable && status==='active' && (finM?.played || (champ.noFinal && !chmpTeam && noFinalComplete(champ))))
-    html+=`<button class="btn btn-gold" onclick="openChampModal()">🏆 Registrar Jogadores Campeões</button>`;
+    html+=isAdmin()
+      ? `<button class="btn btn-gold" onclick="openChampModal()">🏆 Registrar Jogadores Campeões</button>`
+      : `<div style="margin:10px 0 0;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--s2);font-size:13px;color:var(--text2);line-height:1.5;text-align:center">🏆 Falta o administrador registrar os jogadores campeões para finalizar o campeonato.</div>`;
   if (isAdmin() && !thirdM && chmpTeam && teams.length>=4 && !champ.noFinal)
     html+=`<button class="btn btn-ghost" onclick="addThirdPlaceRetro('${champ.id}')" style="margin-top:6px;font-size:12px">🥉 Adicionar disputa de 3º lugar</button>`;
 
@@ -7837,6 +7974,19 @@ function mChamp() {
   const players=m.players||defPlayers();
   const edit=!!m.edit;                                              // "✏️ Editar campeões" (item 49): o campeonato já está finalizado
   const ec=edit?st.champs.find(c=>c.id===m.champId):null;
+  // Registrar os campeões grava no Ranking de títulos, que só o administrador pode mexer: quem não é admin vê o aviso (o formulário só o admin preenche)
+  if(!edit&&!isAdmin()) return `<div class="overlay" onclick="closeModal()">
+    <div class="sheet" onclick="event.stopPropagation()">
+      <div class="sheet-handle"></div>
+      <div class="champ-modal-hdr">
+        <div style="font-size:40px">🏆</div>
+        <div class="champ-modal-name" style="color:${ct.c}">${ct.l}</div>
+        <div class="champ-modal-sub">Time campeão!</div>
+      </div>
+      <div style="font-size:13px;color:var(--text2);line-height:1.6;margin:0 4px 14px;text-align:center">Quem registra os jogadores campeões é o <b>administrador</b> da liga, porque é ele quem atualiza o Ranking de títulos. Avise um administrador para tocar em <b>🏆 Registrar Jogadores Campeões</b> nesta tela.</div>
+      <button class="btn btn-gold" onclick="closeModal()">Entendi</button>
+    </div>
+  </div>`;
   return `<div class="overlay">
     <div class="sheet" onclick="event.stopPropagation()">
       <div class="sheet-handle"></div>
@@ -9617,6 +9767,9 @@ function mAdminPanel() {
         <button onclick="cleanOrphanTitles()" class="btn btn-ghost" style="margin-top:8px;text-align:left;font-size:14px">
           🧹 Limpar títulos órfãos
         </button>
+        <button onclick="openTitlesCheck()" class="btn btn-ghost" style="margin-top:8px;text-align:left;font-size:14px">
+          🧮 Conferir os títulos
+        </button>
         <button onclick="startCreateNewLeague()" class="btn btn-ghost" style="margin-top:8px;text-align:left;font-size:14px">
           ➕ Criar nova liga
         </button>
@@ -9891,7 +10044,7 @@ function render() {
   if(main) main.innerHTML=termsNotice()+planBanner()+notifBanner()+installBanner()+content;
   trackSeen(main);
   if(isAdmin()&&(st.view==='players'||st.view==='history')) loadPushInfo(); // 🔔 do Elenco e lista de quem falta votar: busca (no máximo a cada 5 min) quantos aparelhos cada conta tem
-  if(modR) modR.innerHTML=mScore()+mChamp()+mPenaltyWinner()+mChampTie()+mGroupTie()+mPenaltyMisses()+mChampSummary()+mFinalGoals()+mFinDespesa()+mFinDespesaExcluir()+mFinConfig()+mFinCobrancaGrupo()+mRenamePlayer()+mAddRoster()+mFinAvulso()+mAdminPanel()+mMjTeamDetail()+mBadgeInfo()+mRival()+mVote()+mRateStars()+mSubscription()+mPixPay();
+  if(modR) modR.innerHTML=mScore()+mChamp()+mPenaltyWinner()+mChampTie()+mGroupTie()+mPenaltyMisses()+mChampSummary()+mFinalGoals()+mFinDespesa()+mFinDespesaExcluir()+mFinConfig()+mFinCobrancaGrupo()+mRenamePlayer()+mAddRoster()+mFinAvulso()+mAdminPanel()+mTitlesCheck()+mMjTeamDetail()+mBadgeInfo()+mRival()+mVote()+mRateStars()+mSubscription()+mPixPay();
   const _ab=document.getElementById('admin-badge');
   if(_ab){const _c=st.pendingCount+st.linkRequestCount;_ab.textContent=_c>0?_c:'';_ab.style.display=_c>0?'flex':'none';}
   if(st._hlTarget){

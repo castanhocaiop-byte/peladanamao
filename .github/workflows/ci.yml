@@ -287,6 +287,10 @@ jobs:
         working-directory: functions
         run: node test/client-champion-edit-test.js
 
+      - name: Testes do app (registrar os campeões e conferir o Ranking de títulos - só o admin registra, o campeonato e os títulos numa só transação, tudo ou nada, a conferência do Painel Admin que acerta o título que faltou, o total que só muda pelo que foi acertado, manual e regras)
+        working-directory: functions
+        run: node test/client-champion-register-test.js
+
       - name: Testes do app (a ordem dos jogos - ninguém joga duas vezes seguidas em 5 e 6 times e nos grupos, 4 times no mínimo possível de 2 repetições, ida e volta, mandante e visitante equilibrados, a prova por todas as ordens e manual)
         working-directory: functions
         run: node test/client-match-order-test.js
@@ -295,7 +299,7 @@ jobs:
         working-directory: functions
         run: node test/client-six-teams-test.js
 
-      - name: Testes do app (sorteio equilibrado e variado - a memória das últimas peladas, a folga de equilíbrio, goleiro só com goleiro, tamanhos dos times, os 3 modos do botão Sortear, a linha do resultado, peladas seguidas e manual)
+      - name: Testes do app (sorteio equilibrado e variado - a memória das últimas peladas, a folga de equilíbrio, goleiro só com goleiro, tamanhos dos times, os 2 modos do botão Sortear, a linha do resultado, peladas seguidas e manual)
         working-directory: functions
         run: node test/client-draw-variety-test.js
 

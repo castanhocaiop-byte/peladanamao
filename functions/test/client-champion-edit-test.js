@@ -306,7 +306,7 @@ const at = (log, p) => sets(log).find(w => w[1] === p);
   const eD2 = makeEnv(); eD2.st.modal = { type: 'champion', champion: 'verde', players: [{ name: '', weight: 1 }] };
   await eD2.api.saveChampion();
   check('o salvar do REGISTRAR segue o caminho de sempre (sem nenhum jogador: "Adicione ao menos um jogador.") e não toca na edição', eD2.log.tx === 0 && eD2.calls.confirms.length === 0 && eD2.calls.toasts[0][0] === 'Adicione ao menos um jogador.');
-  check('no código, o encaminhamento da edição vem logo depois de copiar os campos e antes de qualquer gravação do registrar', /\.forEach\(\(inp,i\) => \{\n    if \(st\.modal\.players\[i\]\) st\.modal\.players\[i\]\.name = inp\.value;\n  \}\);\n  if \(st\.modal\.edit\) return saveChampionEdit\(\);[^\n]*\n\n  const snap = JSON\.parse/.test(html));
+  check('no código, o encaminhamento da edição vem logo depois de copiar os campos e antes de qualquer gravação do registrar (só a trava "só o admin registra" fica entre eles)', /\.forEach\(\(inp,i\) => \{\n    if \(st\.modal\.players\[i\]\) st\.modal\.players\[i\]\.name = inp\.value;\n  \}\);\n  if \(st\.modal\.edit\) return saveChampionEdit\(\);[^\n]*\n\n(?:  \/\/[^\n]*\n)+  if \(!isAdmin\(\)\) \{[^\n]*\}\n\n  const snap = JSON\.parse/.test(html));
 
   // ══ 13. ESTILO, REGRAS, MANUAL E CI ═══════════════════════════════════════════════════════════════════════════════════════
   check('o ✕ da lista tem estilo próprio (.p-del), com o vermelho ao passar o mouse', /^\.p-del \{ background: none; border: none; color: var\(--text3\);/m.test(html) && /^\.p-del:hover \{ color: var\(--danger\); \}/m.test(html));

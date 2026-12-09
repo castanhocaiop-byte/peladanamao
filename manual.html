@@ -640,6 +640,15 @@ p strong {
       <h3>Ranking geral</h3>
       <p>O ranking de títulos usa o total acumulado (somando os pesos) de todos os campeonatos, sem restrição de data.</p>
 
+      <h3 id="registrar-campeoes">Quem registra os campeões</h3>
+      <p>Quando a final termina, o app abre a janela <strong>Registre os jogadores do time campeão</strong> (se ela for fechada em <em>Fechar (salvar depois)</em>, o botão <strong>🏆 Registrar Jogadores Campeões</strong> continua na tela do campeonato). <strong>Só o admin registra</strong>: o Ranking de títulos é dele. Quem não é admin e registra o resultado da final vê um aviso para chamar um administrador, e o campeonato espera, em andamento, até o admin registrar os campeões.</p>
+      <ul style="color: var(--text2); font-size: 13px; padding-left: 20px; line-height: 2;">
+        <li><strong style="color: var(--text)">Tudo ou nada.</strong> Ao tocar em <strong>Salvar e Concluir</strong>, o app finaliza o campeonato e põe o título de cada campeão no Ranking <strong>numa só gravação</strong>: ou grava tudo, ou nada. Se a conexão cair, nada fica pela metade e dá para tentar de novo.</li>
+        <li><strong style="color: var(--text)">Sem repetir.</strong> O mesmo jogador não pode aparecer duas vezes na lista (o título contaria em dobro), e o nome é gravado com a grafia do cadastro do elenco ("joao pe" vira "João Pé").</li>
+        <li><strong style="color: var(--text)">Uma vez só.</strong> Um campeonato já registrado não é registrado de novo: para mudar a lista, use <a href="#editar-campeoes">✏️ Editar campeões</a>.</li>
+      </ul>
+      <p>Antes desta mudança (dezembro de 2026) o app finalizava o campeonato primeiro e gravava os títulos depois, um jogador por vez: quem não era admin, ou uma conexão que caía no meio, deixava o campeonato finalizado com <strong>títulos faltando no Ranking</strong>, e nenhum botão consertava. Se isso aconteceu na sua liga, o admin corrige em <a href="#conferir-titulos">🧮 Conferir os títulos</a>, no Painel Admin.</p>
+
       <h3 id="editar-campeoes">Corrigir os campeões depois de finalizado</h3>
       <p>Esqueceu um jogador, pôs alguém errado ou precisa trocar 1 título por ½ (ou o contrário)? <strong>Só o admin</strong> corrige, no <strong>Histórico</strong>: toque no campeonato e, no quadro do campeão, em <strong>✏️ Editar campeões</strong>. Na janela, cada campeão aparece com o nome e o <strong>1</strong> ou o <strong>½</strong>: dá para trocar o nome, trocar 1 por ½ (e o contrário), tirar um jogador no <strong>✕</strong> e pôr outro em <strong>+ Jogador</strong> (o campo sugere os jogadores do elenco). Ao tocar em <strong>Salvar alterações</strong> o app mostra o que vai mudar (quem entra, quem sai, quem passa a ½ ou a título inteiro) e pede a confirmação; nome sem cadastro no elenco vem com um aviso, porque pode ser erro de digitação (a pessoa entra mesmo assim, se for um convidado).</p>
       <ul style="color: var(--text2); font-size: 13px; padding-left: 20px; line-height: 2;">
@@ -1833,6 +1842,15 @@ p strong {
         <li><strong style="color: var(--text)">iOS Safari</strong> — acesse <em>Ajustes → Apps → Safari → Configurações de site → Notificações</em> ou pelo botão de compartilhamento do site</li>
       </ul>
       <p>Após reativar no sistema, reabra o app e as notificações serão registradas automaticamente.</p>
+
+      <h3 id="conferir-titulos">🧮 Conferir os títulos <span class="tag">Admin</span></h3>
+      <p>O Ranking de títulos tem de bater com a lista de campeões de cada campeonato finalizado. Se o total de algum jogador estiver menor do que deveria (por exemplo, porque a gravação dos títulos ficou pela metade, como podia acontecer antes de dezembro de 2026), o admin abre o <strong>Painel Admin → Ações → 🧮 Conferir os títulos</strong>. O app compara a lista de campeões de cada campeonato finalizado com o Ranking e mostra <strong>só quem está diferente</strong>, com o total de hoje e o total que deveria ser (<em>½ → 1½</em>) e o motivo (<em>falta o título de 08/12/2026 (Preto)</em>).</p>
+      <ul style="color: var(--text2); font-size: 13px; padding-left: 20px; line-height: 2;">
+        <li><strong style="color: var(--text)">Você vê antes de gravar.</strong> Nada muda até tocar em <strong>Acertar o Ranking</strong>. Sem diferença nenhuma, a janela diz que está tudo certo.</li>
+        <li><strong style="color: var(--text)">Só o que faltava.</strong> O app põe o título que faltava, refaz o peso trocado (1 por ½ ou o contrário) e tira o título repetido do mesmo campeonato; o total de cada jogador muda <strong>só pela diferença acertada</strong>. Quem está certo, os registros antigos e um total que as entradas não explicam ficam como estão.</li>
+        <li><strong style="color: var(--text)">Tudo ou nada.</strong> A correção é gravada em transação; se a conexão cair, nada é gravado e dá para tentar de novo. Rodar a conferência de novo depois de acertar não mostra mais ninguém.</li>
+        <li><strong style="color: var(--text)">Plano gratuito.</strong> O campeonato feito no plano gratuito ainda não conta no Ranking, então a conferência não olha para ele.</li>
+      </ul>
 
       <h3 id="badges-confronto-direto">🤜 Badges de confronto direto</h3>
       <p>Em <strong>Configurações da liga</strong> (Painel Admin) a opção <strong>🤜 Badges de confronto direto</strong> liga ou desliga as quatro conquistas do <a href="#badges-frente-a-frente" style="color: var(--accent)">frente a frente</a> (<strong>😈 Carrasco</strong>, <strong>🎣 Freguês</strong>, <strong>⚖️ Tira-teima</strong> e <strong>🔥 Clássico</strong>). Elas vêm <strong>ligadas</strong>; desligadas, somem do painel de conquistas de todo o grupo e deixam de ser avisadas como conquista nova. A aba <strong>🤜 Frente a frente</strong> da janela do rival continua mostrando o retrospecto contra o rival, só sem o carrasco e o freguês. A escolha é guardada em <code>app_config/main</code> (<code>h2hBadges</code>); desligar não apaga nada, e ligar de novo traz as badges de volta.</p>
