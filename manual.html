@@ -1852,6 +1852,7 @@ p strong {
         <li><strong style="color: var(--text)">Tudo ou nada.</strong> A correção é gravada em transação; se a conexão cair, nada é gravado e dá para tentar de novo. Rodar a conferência de novo depois de acertar não mostra mais ninguém.</li>
         <li><strong style="color: var(--text)">Plano gratuito.</strong> O campeonato feito no plano gratuito ainda não conta no Ranking, então a conferência não olha para ele.</li>
       </ul>
+      <p><strong>🧹 Limpar títulos órfãos</strong> (também em <strong>Painel Admin → Ações</strong>) tira do Ranking só os títulos de campeonatos que <strong>não existem mais</strong>, por exemplo o de um campeonato excluído por uma versão antiga do app. O total do jogador diminui só pelo que saiu, e quem só tinha títulos de campeonatos que não existem mais deixa o Ranking. Os <strong>registros antigos</strong> (sem a marca do campeonato) e os <strong>totais antigos</strong> ficam como estão: o botão só tira o que prova ser órfão. Por segurança, ele só age depois que os campeonatos carregaram e não limpa nada se a liga não tiver nenhum campeonato na tela. Ao <strong>excluir um campeonato</strong> (🗑 Excluir, no Histórico), o app já tira do Ranking o título dele; quem não foi campeão daquele campeonato não é tocado.</p>
 
       <h3 id="badges-confronto-direto">🤜 Badges de confronto direto</h3>
       <p>Em <strong>Configurações da liga</strong> (Painel Admin) a opção <strong>🤜 Badges de confronto direto</strong> liga ou desliga as quatro conquistas do <a href="#badges-frente-a-frente" style="color: var(--accent)">frente a frente</a> (<strong>😈 Carrasco</strong>, <strong>🎣 Freguês</strong>, <strong>⚖️ Tira-teima</strong> e <strong>🔥 Clássico</strong>). Elas vêm <strong>ligadas</strong>; desligadas, somem do painel de conquistas de todo o grupo e deixam de ser avisadas como conquista nova. A aba <strong>🤜 Frente a frente</strong> da janela do rival continua mostrando o retrospecto contra o rival, só sem o carrasco e o freguês. A escolha é guardada em <code>app_config/main</code> (<code>h2hBadges</code>); desligar não apaga nada, e ligar de novo traz as badges de volta.</p>
@@ -2309,7 +2310,7 @@ p strong {
       </div>
 
       <h3>Ações do admin <span class="tag">Admin</span></h3>
-      <p>Em <strong>Elenco → ✏️ Editar jogador</strong>, o admin vê a foto atual e pode <strong>Adicionar/Trocar foto</strong> ou <strong>Remover</strong> a foto de qualquer jogador (útil para tirar uma imagem inadequada). Ao <strong>renomear</strong> o jogador, a foto acompanha o novo nome.</p>
+      <p>Em <strong>Elenco → ✏️ Editar jogador</strong>, o admin vê a foto atual e pode <strong>Adicionar/Trocar foto</strong> ou <strong>Remover</strong> a foto de qualquer jogador (útil para tirar uma imagem inadequada). Ao <strong>renomear</strong> o jogador, a foto acompanha o novo nome. O nome novo tem de ser de <strong>outra pessoa</strong>: se já existir um jogador com esse nome no elenco, ou alguém que saiu do elenco mas ainda tem títulos no Ranking, o app avisa (<em>Já existe "…"</em>) e <strong>não grava nada</strong>, para não apagar o cadastro nem os títulos dele; é só escolher outro nome. Trocar só as letras ou os acentos do mesmo nome (de "Joao" para "João") continua valendo.</p>
 
       <h3>Onde a foto fica guardada</h3>
       <table class="data-table">

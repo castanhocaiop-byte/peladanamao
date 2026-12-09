@@ -295,6 +295,10 @@ jobs:
         working-directory: functions
         run: node test/champion-titles-test.js
 
+      - name: Testes do app (blindar o Ranking de títulos - renomear para um nome que já é de outro não grava por cima, a limpeza de órfãos só tira o que provou órfão e espera os campeonatos carregarem, excluir campeonato conta o peso 1 ou meio e não reescreve quem não mudou)
+        working-directory: functions
+        run: node test/client-titles-blindagem-test.js
+
       - name: Testes do app (a ordem dos jogos - ninguém joga duas vezes seguidas em 5 e 6 times e nos grupos, 4 times no mínimo possível de 2 repetições, ida e volta, mandante e visitante equilibrados, a prova por todas as ordens e manual)
         working-directory: functions
         run: node test/client-match-order-test.js

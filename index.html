@@ -4448,28 +4448,30 @@ async function toggleLeagueColor(colorId) {
   await saveAppCfg({ teamColors: save });
 }
 
+// "🧹 Limpar títulos órfãos" (Painel Admin): tira do Ranking as entradas que apontam (champId) para um campeonato que NÃO EXISTE mais. Só isso: a entrada antiga, sem champId (o resto do app a entende pela
+// data e pelo time), e o documento sem lista de entradas não são órfãos provados e ficam como estão; o total guardado muda só pelo que saiu (titleDocWithout). Sem a lista de campeonatos carregada TODO
+// título pareceria órfão, então o botão pede para tentar de novo enquanto ela carrega e não limpa nada se ela estiver vazia (a lista pode ter falhado).
 async function cleanOrphanTitles() {
   if (!DB || !isAdmin()) return;
-  const validIds = new Set(st.champs.map(c => c.id));
-  const snap = await col('player_titles').get();
-  let fixed = 0;
-  const batch = DB.batch();
-  snap.docs.forEach(doc => {
-    const d = doc.data();
-    const entries = (d.entries || []).filter(e => validIds.has(e.champId));
-    if (entries.length === d.entries?.length) return;
-    if (entries.length === 0) {
-      batch.delete(doc.ref);
-    } else {
-      const titles = entries.reduce((s, e) => s + (e.weight || 1), 0);
-      const last_date = entries.slice().sort((a,b) => b.date.localeCompare(a.date))[0]?.date || '';
-      batch.update(doc.ref, { entries, titles, last_date });
-    }
-    fixed++;
-  });
-  if (fixed === 0) { toast('Nenhum título órfão encontrado.'); return; }
-  await batch.commit();
-  toast(`✅ ${fixed} registro(s) de títulos corrigido(s).`);
+  if (!st.ready) { toast('Os campeonatos ainda estão carregando. Tente de novo em instantes.'); return; }
+  try {
+    const validIds = new Set(st.champs.map(c => c.id));
+    const snap = await col('player_titles').get();
+    let fixed = 0;
+    const batch = DB.batch();
+    snap.docs.forEach(doc => {
+      const ch = titleDocWithout(doc.data(), e => !!(e && e.champId && !validIds.has(e.champId)));
+      if (ch.op === 'none') return;
+      if (ch.op === 'delete') batch.delete(doc.ref); else batch.update(doc.ref, ch.data);
+      fixed++;
+    });
+    if (fixed === 0) { toast('Nenhum título órfão encontrado.'); return; }
+    if (!validIds.size) { toast('Nenhum campeonato carregado: por segurança não limpei os títulos.'); return; }
+    await batch.commit();
+    toast(`✅ ${fixed} registro(s) de títulos corrigido(s).`);
+  } catch (e) {
+    toast('Erro ao limpar os títulos: ' + (e?.message || e));
+  }
 }
 
 async function loadAdminUsers() {
@@ -5621,6 +5623,20 @@ async function swapRoundsInChamp(champId, r1, r2) {
   catch(e) { toast('Erro: '+(e?.message||e)); }
 }
 
+// Tira de um documento de títulos (player_titles/{chave}) as entradas que `gone(entrada)` aponta e nada além disso. O total guardado muda SÓ pelo que saiu (cada entrada vale 1 ou ½, a regra do app em
+// champW, mesmo com o peso ausente ou escrito como texto) e nunca fica abaixo do que as entradas que sobraram somam; então um total que as entradas não explicam (registro antigo) é preservado.
+// Devolve { op: 'none' | 'delete' | 'update', data? }: 'none' = nada saiu (nada a gravar); 'delete' = não sobrou entrada nem total; 'update' = { entries, titles, last_date }.
+// Usada ao excluir um campeonato (deleteChampionship) e na limpeza de títulos órfãos (cleanOrphanTitles).
+function titleDocWithout(doc, gone) {
+  const list = Array.isArray(doc?.entries) ? doc.entries : [];
+  const kept = list.filter(e => !gone(e));
+  if (kept.length === list.length) return { op: 'none' };
+  const sum = l => l.reduce((s, e) => s + champW(e?.weight), 0);
+  const titles = Math.max(sum(kept), (Number.isFinite(doc.titles) ? doc.titles : sum(list)) - (sum(list) - sum(kept)));
+  if (!(titles > 0)) return { op: 'delete' };   // nada sobrou (nem entrada, nem total); com entrada sobrando o total nunca é 0 (piso acima)
+  const last_date = kept.reduce((d, e) => (e?.date > d ? e.date : d), kept.length ? '' : (doc.last_date || ''));
+  return { op: 'update', data: { entries: kept, titles, last_date } };
+}
 async function deleteChampionship(id) {
   if (!DB) { toast('Banco de dados não conectado.'); return; }
   if (!isAdmin()) { toast('Apenas administradores podem excluir campeonatos.'); return; }
@@ -5632,20 +5648,11 @@ async function deleteChampionship(id) {
         const key = playerKey(p.name.trim());
         if (!key) continue;
         const pref = ldoc(`player_titles/${key}`);
-        const ex = await pref.get();
-        if (!ex.exists) continue;
-        const d = ex.data();
-        const entries = (d.entries||[]).filter(e =>
-          e.champId ? e.champId !== id
-                    : !(e.date===champ.date && e.team===champ.champion && e.weight===p.weight)
-        );
-        if (!entries.length) {
-          await pref.delete();
-        } else {
-          const titles = entries.reduce((s,e)=>s+e.weight, 0);
-          const last_date = entries.reduce((ld,e)=>e.date>ld?e.date:ld, '');
-          await pref.update({titles, last_date, entries});
-        }
+        const ex = await pref.get();   // sem documento, ex.data() é undefined e o ajudante devolve "nada a fazer"
+        // sai a entrada DESTE campeonato: a que tem o champId; a antiga, sem champId, a que bate em data, time e peso (1 ou ½, pela mesma regra do resto do app). Sem entrada dele, nada é gravado.
+        const ch = titleDocWithout(ex.data(), e => !!e && (e.champId ? e.champId === id : (e.date === champ.date && e.team === champ.champion && champW(e.weight) === champW(p.weight))));
+        if (ch.op === 'delete') await pref.delete();
+        else if (ch.op === 'update') await pref.update(ch.data);
       }
     }
     await ldoc(`championships/${id}`).delete();
@@ -5967,6 +5974,17 @@ async function renamePlayer() {
   const oldKey = m.id;
   if (!newKey) { toast('Nome inválido.'); return; }
   try {
+    // O nome novo tem de ser de outra pessoa. Se a chave já é de alguém do elenco (o cadastro dele seria gravado POR CIMA) ou já tem documento no Ranking de títulos (quem saiu do elenco mas guarda os
+    // títulos: os títulos dele seriam gravados por cima e sumiriam), nada é gravado e o admin escolhe outro nome. A conferência vem ANTES de qualquer gravação: se ela falhar, a troca não fica pela metade.
+    // Nome com a mesma chave do nome de antes (só mudaram letras ou acentos) é a mesma pessoa: nada a conferir (vale também para cadastro antigo, cujo id não é a chave do nome).
+    if (newKey !== oldKey && newKey !== playerKey(oldName)) {
+      const other = (st.players||[]).find(p => p.id === newKey || playerKey(p.name||'') === newKey);
+      const kept = other ? null : await ldoc(`player_titles/${newKey}`).get();
+      if (other || kept.exists) {
+        toast(`Já existe "${other ? other.name : (kept.data().name || newName)}" ${other ? 'no elenco' : 'no Ranking de títulos'}. Use outro nome.`);
+        return;
+      }
+    }
     const old = st.players.find(p=>p.id===oldKey) || {};
 
     // 1. player_registry (o WhatsApp mora em "contacts", só do admin, e acompanha a troca de chave)
