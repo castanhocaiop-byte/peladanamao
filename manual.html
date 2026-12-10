@@ -689,7 +689,7 @@ p strong {
           </tr>
           <tr>
             <td>4 times</td>
-            <td>Zerar é <strong>impossível</strong> (explicação abaixo): são <strong>2 repetições</strong> em 12 jogos, o mínimo que existe (antes eram 5). A ida e a volta de cada par de confrontos saem em seguida, numa lista só (<strong>Rodada 1</strong> a <strong>6</strong>), sem "Turno 1" e "Returno" separados.</td>
+            <td><strong>Turno e returno</strong>: o <strong>Turno 1</strong> tem as rodadas 1 a 3, cada uma com 2 confrontos diferentes, e o <strong>Returno</strong> repete as 3 rodadas, na mesma ordem, com mandante e visitante trocados (nenhuma rodada é igual à seguinte). Zerar é <strong>impossível</strong> (explicação abaixo): em 12 jogos, o mesmo time joga <strong>5 vezes</strong> dois jogos seguidos, sempre na passagem de uma rodada para a outra.</td>
           </tr>
           <tr>
             <td>5 times</td>
@@ -705,10 +705,11 @@ p strong {
           </tr>
         </tbody>
       </table>
-      <p><strong>Por que com 4 times não dá para zerar?</strong> Cada jogo usa 2 dos 4 times, então o jogo seguinte só não repete ninguém se for exatamente os outros 2 (depois de A × B, só C × D). Isso funciona para uma sequência curta (A × B, C × D, B × A, D × C) e acaba: para passar ao próximo par de confrontos, algum time precisa jogar de novo. Como são 3 pares de confrontos, o mínimo possível é 2 repetições. O app escolhe a ordem com o menor número de repetições, e nela as duas caem em times diferentes.</p>
+      <p><strong>Por que com 4 times não dá para zerar?</strong> Cada jogo usa 2 dos 4 times, então o jogo seguinte só não repete ninguém se for exatamente os outros 2 (depois de A × B, só C × D). Isso vale dentro de uma rodada (A × B e C × D) e acaba: para passar à rodada seguinte, algum time precisa jogar de novo. No turno e returno são 6 rodadas, então são 5 passagens de uma rodada para a outra, e as 5 repetem um time (o app já usa a ordem com o menor número de repetições que o turno e returno permitem).</p>
+      <p><strong>E se a ida e a volta de cada confronto saírem em seguida?</strong> Aí as repetições caem para 2, mas as rodadas 1 e 2, 3 e 4, 5 e 6 ficam <strong>iguais</strong> (os mesmos confrontos, só com mandante e visitante trocados). O app usou esse jeito nos campeonatos de 4 times criados entre <strong>24/11/2026</strong> e <strong>10/12/2026</strong> e voltou ao turno e returno: os campeonatos criados nesse período continuam com as rodadas de 1 a 6 numa lista só, como foram criados.</p>
       <div class="callout warn">
         <div class="callout-label warn">O que continua valendo</div>
-        O admin ainda pode <strong>trocar a ordem de rodadas e de jogos</strong> (os botões ▲▼ e <em>⇅ trocar ordem</em>); se fizer isso, a escolha dele vale, mesmo que um time passe a jogar duas vezes seguidas. A <strong>final</strong>, as <strong>semifinais</strong> e a <strong>disputa de 3º lugar</strong> entram na ordem natural: se um dos times acabou de jogar o jogo anterior, ele joga de novo. O campeonato que <strong>já começou</strong> mantém a ordem que tinha: a nova ordem vale para os campeonatos criados a partir de agora.
+        O admin ainda pode <strong>trocar a ordem de rodadas e de jogos</strong> (os botões ▲▼ e <em>⇅ trocar ordem</em>); se fizer isso, a escolha dele vale, mesmo que um time passe a jogar duas vezes seguidas. A <strong>final</strong>, as <strong>semifinais</strong> e a <strong>disputa de 3º lugar</strong> entram na ordem natural: se um dos times acabou de jogar o jogo anterior, ele joga de novo. O campeonato que <strong>já começou</strong> mantém a ordem que tinha: a ordem de cada formato vale para os campeonatos criados a partir de agora.
       </div>
 
       <h3 id="liga-sem-final">Liga sem final (pontos corridos)</h3>

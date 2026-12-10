@@ -1,9 +1,10 @@
 // Campeonato de 6 TIMES: dois grupos de 3 em 2 turnos + final entre os líderes (pedido do dono em 24/11/2026; index.html + manual.html + ci.yml). Este teste extrai o código real
 // do index.html e o executa num ambiente simulado, sem navegador: o sorteio dos grupos (drawGroups, validGroups), as tabelas de cada grupo e quem lidera (groupTables,
-// groupLeaders, groupTiesOpen, groupFinalMatch), a criação do campeonato (createChampionship: com final = grupos; sem final = pontos corridos de 15 jogos; 4 times = rodadas
-// corridas), o registro de placar (submitScore: a final nasce no último jogo dos grupos, o empate no topo de um grupo pede a escolha do admin, corrigir um resultado refaz a
+// groupLeaders, groupTiesOpen, groupFinalMatch), a criação do campeonato (createChampionship: com final = grupos; sem final = pontos corridos de 15 jogos; 4 times = turno e
+// returno, como sempre), o registro de placar (submitScore: a final nasce no último jogo dos grupos, o empate no topo de um grupo pede a escolha do admin, corrigir um resultado refaz a
 // final), a escolha do líder (mGroupTie, openGroupTie, pickGroupLeader), a disputa de 3º lugar, a tela (renderChamp: tabelas, etiquetas, aviso do empate, rodadas) e a tela de
-// criação (onTkChg, onQuickChg, doCreate, prévia dos grupos e "sortear de novo"). Também confere o que continua IGUAL (3, 4 e 5 times, campeonato antigo de 4 times com turnos).
+// criação (onTkChg, onQuickChg, doCreate, prévia dos grupos e "sortear de novo"). Também confere o que continua IGUAL (3, 4 e 5 times; o 4 times em turno e returno; e o campeonato
+// de 4 times criado de 24/11 a 10/12/2026 com as rodadas corridas, `flatRounds`, que continua na tela como foi criado).
 const fs = require('fs');
 const path = require('path');
 
@@ -49,7 +50,7 @@ const CODE = [
   slice('function analyzeClassification(', 'function setStatsFilter('),
   slice('function renderGroupsPreview(', 'function openScore('),                 // renderGroupsPreview, rerollGroups, syncGroupsPreview, onTkChg, onQuickChg, doCreate
 ].join('\n');
-const EXPORTS = 'T, FMT, genMatches, standings, titleRace, finalsEnabled, fmtLabel, drawGroups, validGroups, champGroups, groupTables, groupStageDone, groupLeaders, groupTiesOpen, groupFinalMatch, reseedKnockout, createChampionship, submitScore, endRegular, endRegularWith3rd, addThirdPlaceRetro, mGroupTie, openGroupTie, pickGroupLeader, standingsTable, groupsStandingsHtml, renderChamp, matchCard, analyzeClassification, renderGroupsPreview, rerollGroups, syncGroupsPreview, onTkChg, onQuickChg, doCreate';
+const EXPORTS = 'T, FMT, genRoundRobinRounds, genMatches, standings, titleRace, finalsEnabled, fmtLabel, drawGroups, validGroups, champGroups, groupTables, groupStageDone, groupLeaders, groupTiesOpen, groupFinalMatch, reseedKnockout, createChampionship, submitScore, endRegular, endRegularWith3rd, addThirdPlaceRetro, mGroupTie, openGroupTie, pickGroupLeader, standingsTable, groupsStandingsHtml, renderChamp, matchCard, analyzeClassification, renderGroupsPreview, rerollGroups, syncGroupsPreview, onTkChg, onQuickChg, doCreate';
 
 // como o Firestore: um campo com ponto ("groupLeaders.A") grava só aquela chave do mapa
 function applyUpdate(c, obj) {
@@ -234,7 +235,7 @@ const finalOf = ms => (ms || []).find(m => m.phase === 'final');
     check('6 times com final: o campeonato nasce com os grupos recebidos, formato 6, 12 jogos (nenhum "sem final") e 6 times', doc.format === 6 && JSON.stringify(doc.groups) === JSON.stringify(G) && doc.matches.length === 12 && doc.noFinal === undefined && doc.teams.length === 6, doc);
     check('...os grupos gravados são uma CÓPIA (mexer nos que vieram não muda o campeonato) e cada jogo leva o grupo certo', doc.groups !== G && doc.groups.A !== G.A && doc.matches.every(m => (m.group === 'A' ? G.A : G.B).includes(m.home) && (m.group === 'A' ? G.A : G.B).includes(m.away)));
     check('...e a tela de criação esquece os grupos sorteados (o próximo campeonato sorteia outros)', E.st.createGroups === null);
-    check('...sem "flatRounds" (só o campeonato de 4 times leva)', doc.flatRounds === undefined);
+    check('...sem "flatRounds" (nenhum campeonato novo leva: só os de 4 times criados de 24/11 a 10/12/2026 têm)', doc.flatRounds === undefined);
     const E2 = makeEnv();
     await E2.api.createChampionship(T6, '2026-11-24', { A: ['azul', 'preto'], B: [] });
     const d2 = E2.log.sets[0].obj;
@@ -250,7 +251,7 @@ const finalOf = ms => (ms || []).find(m => m.phase === 'final');
     const E5 = makeEnv();
     await E5.api.createChampionship(T6.slice(0, 4), '2026-11-24');
     const d5 = E5.log.sets[0].obj;
-    check('4 times: o campeonato nasce com "flatRounds" (rodadas corridas, sem Turno/Returno), 12 jogos e sem grupos', d5.flatRounds === true && d5.matches.length === 12 && d5.groups === undefined && d5.format === 4, d5);
+    check('4 times: o campeonato nasce em TURNO E RETURNO (sem "flatRounds"): 12 jogos, 6 no turno (leg 1) e 6 no returno (leg 2), sem grupos', d5.flatRounds === undefined && d5.matches.length === 12 && JSON.stringify(d5.matches.map(m => m.leg)) === '[1,1,1,1,1,1,2,2,2,2,2,2]' && d5.groups === undefined && d5.format === 4, d5);
     const E6 = makeEnv();
     await E6.api.createChampionship(T6.slice(0, 5), '2026-11-24');
     const E7 = makeEnv();
@@ -621,23 +622,32 @@ const finalOf = ms => (ms || []).find(m => m.phase === 'final');
   {
     const E = makeEnv();
     const mk = (teams, extra = {}) => ({ id: 'c1', date: '2026-11-24', teams, format: teams.length, status: 'active', matches: E.api.genMatches(teams, teams.length), champion: null, champion_players: null, regularEnded: false, ...extra });
-    const h4 = E.api.renderChamp(mk(T6.slice(0, 4), { flatRounds: true }), true);
-    check('4 times NOVO (flatRounds): uma lista só, "Todos Contra Todos", 6 rodadas, sem "Turno 1" nem "Returno"', /<div class="sec-lbl">Todos Contra Todos<\/div>/.test(h4) && count(h4, /class="round-lbl/g) === 6 && count(h4, /class="match-card/g) === 12 && !/Turno 1|Turno 2|Returno/.test(h4), plain(h4).slice(0, 300));
-    check('4 times: mantém a tabela "Top 2 → Final" e o botão "Encerrar + Disputa de 3º Lugar" depois de 2 jogos', /Top 2 → Final/.test(h4) && !/Encerrar \+ Disputa/.test(h4) && /Encerrar \+ Disputa de 3º Lugar/.test(E.api.renderChamp(mk(T6.slice(0, 4), { flatRounds: true, matches: E.api.genMatches(T6.slice(0, 4), 4).map((m, i) => (i < 2 ? { ...m, played: true, hs: 1, as: 0, goals: [] } : m)) }), true)));
-    // campeonato de 4 times de antes (ordem antiga: turno 1 e returno com a mesma numeração de rodadas)
+    // o formato de 4 times de 24/11 a 10/12/2026 (`flatRounds`): a ida e a volta de cada par de confrontos em seguida, as 6 rodadas numa lista só. O app não cria mais campeonatos assim (voltou ao turno e
+    // returno), mas os que foram criados nesse período seguem na tela como estão: a lista é montada aqui na mão, do jeito que aquele gerador a gravava.
+    const flat4 = teams => { const ms = []; let n = 0; E.api.genRoundRobinRounds(teams).forEach((r, b) => [...r, ...r.map(([h, a]) => [a, h])].forEach(([h, a], k) => ms.push({ id: 'm_' + (++n), home: h, away: a, hs: null, as: null, phase: 'regular', leg: k < 2 ? 1 : 2, round: 2 * b + 1 + (k < 2 ? 0 : 1), played: false }))); return ms; };
+    const played2 = ms => ms.map((m, i) => (i < 2 ? { ...m, played: true, hs: 1, as: 0, goals: [] } : m));
+    const hNew = E.api.renderChamp(mk(T6.slice(0, 4)), true);
+    check('4 times (o que o app cria hoje): TURNO E RETURNO: "Turno 1" e "Turno 2", cada um com as rodadas 1 a 3 (6 rodadas, 12 jogos) e sem a lista corrida "Todos Contra Todos"', /Turno 1/.test(hNew) && /Turno 2/.test(hNew) && !/Todos Contra Todos/.test(hNew) && count(hNew, /class="round-lbl/g) === 6 && count(hNew, /class="match-card/g) === 12 && count(hNew, /Rodada 1</g) === 2 && count(hNew, /Rodada 3</g) === 2, plain(hNew).slice(0, 300));
+    check('4 times em turno e returno: o Turno 1 vem antes do Turno 2 na tela (e cada turno mostra as rodadas 1, 2 e 3 em ordem)', hNew.indexOf('Turno 1') < hNew.indexOf('Turno 2') && [...hNew.matchAll(/>Rodada (\d)</g)].map(x => x[1]).join('') === '123123', plain(hNew).slice(0, 300));
+    check('4 times em turno e returno: mantém a tabela "Top 2 → Final" e o botão "Encerrar + Disputa de 3º Lugar" aparece depois de 2 jogos', /Top 2 → Final/.test(hNew) && !/Encerrar \+ Disputa/.test(hNew) && /Encerrar \+ Disputa de 3º Lugar/.test(E.api.renderChamp(mk(T6.slice(0, 4), { matches: played2(E.api.genMatches(T6.slice(0, 4), 4)) }), true)));
+    const h4 = E.api.renderChamp(mk(T6.slice(0, 4), { flatRounds: true, matches: flat4(T6.slice(0, 4)) }), true);
+    check('4 times de 24/11 a 10/12 (flatRounds): continua como foi criado: uma lista só, "Todos Contra Todos", 6 rodadas, sem "Turno 1" nem "Returno"', /<div class="sec-lbl">Todos Contra Todos<\/div>/.test(h4) && count(h4, /class="round-lbl/g) === 6 && count(h4, /class="match-card/g) === 12 && !/Turno 1|Turno 2|Returno/.test(h4) && [...h4.matchAll(/>Rodada (\d)</g)].map(x => x[1]).join('') === '123456', plain(h4).slice(0, 300));
+    check('4 times de 24/11 a 10/12 (flatRounds): mantém a tabela "Top 2 → Final" e o botão "Encerrar + Disputa de 3º Lugar" depois de 2 jogos', /Top 2 → Final/.test(h4) && !/Encerrar \+ Disputa/.test(h4) && /Encerrar \+ Disputa de 3º Lugar/.test(E.api.renderChamp(mk(T6.slice(0, 4), { flatRounds: true, matches: played2(flat4(T6.slice(0, 4))) }), true)));
+    // campeonato de 4 times de ANTES de 24/11 (turno 1 e returno com a mesma numeração de rodadas), escrito à mão como as funções antigas o gravavam
     const old = [];
     const r4 = [[['azul', 'preto'], ['amarelo', 'vermelho']], [['azul', 'amarelo'], ['preto', 'vermelho']], [['azul', 'vermelho'], ['preto', 'amarelo']]];
     let n = 0;
     for (let lg = 1; lg <= 2; lg++) r4.forEach((r, ri) => r.forEach(([a, b]) => old.push({ id: 'm_' + (++n), home: lg === 1 ? a : b, away: lg === 1 ? b : a, hs: null, as: null, phase: 'regular', leg: lg, round: ri + 1, played: false })));
     const hOld = E.api.renderChamp(mk(T6.slice(0, 4), { matches: old }), true);
-    check('4 times ANTIGO (sem flatRounds, jogos com turno 1 e 2): continua com "Turno 1" e "Turno 2", sem a lista corrida', /Turno 1/.test(hOld) && /Turno 2/.test(hOld) && !/Todos Contra Todos/.test(hOld), plain(hOld).slice(0, 300));
+    check('4 times de antes de 24/11 (sem flatRounds, jogos com turno 1 e 2): continua com "Turno 1" e "Turno 2", sem a lista corrida', /Turno 1/.test(hOld) && /Turno 2/.test(hOld) && !/Todos Contra Todos/.test(hOld), plain(hOld).slice(0, 300));
     const h5 = E.api.renderChamp(mk(T6.slice(0, 5)), true);
     check('5 times: "Fase de Grupos" com 5 rodadas de 2 jogos, "Top 4 → Semis", sem etiqueta de grupo (é o formato de sempre)', /<div class="sec-lbl">Fase de Grupos<\/div>/.test(h5) && count(h5, /class="round-lbl/g) === 5 && count(h5, /class="match-card/g) === 10 && /Top 4 → Semis/.test(h5) && !/grp-tag/.test(h5) && count(h5, /<table class="standings-table">/g) === 1);
     const h3 = E.api.renderChamp(mk(T6.slice(0, 3)), true);
     check('3 times (vira): "Próxima Partida", sem rodadas e sem grupos', /Próxima Partida/.test(h3) && !/round-lbl/.test(h3) && !/grp-tag/.test(h3));
     const h5n = E.api.renderChamp(mk(T6.slice(0, 5), { noFinal: true }), true);
     check('5 times sem final: continua "Pontos Corridos" com a tabela "Líder = campeão"', /<div class="sec-lbl">Pontos Corridos<\/div>/.test(h5n) && /Líder = campeão/.test(h5n));
-    check('4 times novo sem final: a lista corrida se chama "Pontos Corridos"', /<div class="sec-lbl">Pontos Corridos<\/div>/.test(E.api.renderChamp(mk(T6.slice(0, 4), { flatRounds: true, noFinal: true }), true)));
+    check('4 times de 24/11 a 10/12 sem final: a lista corrida se chama "Pontos Corridos"', /<div class="sec-lbl">Pontos Corridos<\/div>/.test(E.api.renderChamp(mk(T6.slice(0, 4), { flatRounds: true, noFinal: true, matches: flat4(T6.slice(0, 4)) }), true)));
+    check('4 times sem final (o que o app cria hoje): turno e returno, "Turno 1" e "Turno 2" e a tabela "Líder = campeão", sem a lista corrida "Pontos Corridos"', (() => { const x = E.api.renderChamp(mk(T6.slice(0, 4), { noFinal: true }), true); return /Turno 1/.test(x) && /Turno 2/.test(x) && /Líder = campeão/.test(x) && !/<div class="sec-lbl">Pontos Corridos<\/div>/.test(x); })());
   }
 
   // ══ 10. A TELA DE CRIAR O CAMPEONATO ════════════════════════════════════════════════════════════
@@ -730,7 +740,7 @@ const finalOf = ms => (ms || []).find(m => m.phase === 'final');
     E4.dom.checked = T6.slice(0, 4);
     E4.api.doCreate();
     await tick(); await tick();
-    check('4 times: cria com rodadas corridas (flatRounds) e sem grupos', E4.log.sets[0].obj.flatRounds === true && E4.log.sets[0].obj.groups === undefined);
+    check('4 times: cria em turno e returno (sem flatRounds), com turno (leg 1) e returno (leg 2), e sem grupos', E4.log.sets[0].obj.flatRounds === undefined && E4.log.sets[0].obj.matches.filter(m => m.leg === 1).length === 6 && E4.log.sets[0].obj.matches.filter(m => m.leg === 2).length === 6 && E4.log.sets[0].obj.groups === undefined);
   }
 
   // ══ 11. O CÓDIGO DAS TELAS (fonte) ═══════════════════════════════════════════════════════════════

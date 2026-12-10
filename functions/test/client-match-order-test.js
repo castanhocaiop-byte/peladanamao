@@ -1,6 +1,8 @@
-// A ORDEM dos jogos (pedido do dono em 24/11/2026): "em todos os formatos de campeonato (exceto 3 times) evitar que a mesma equipe faça dois jogos seguidos". Confere, com o código REAL do
+// A ORDEM dos jogos. Pedido do dono em 24/11/2026: "em todos os formatos de campeonato (exceto 3 times) evitar que a mesma equipe faça dois jogos seguidos". Pedido de 10/12/2026: com 4 times
+// "o certo é fazer turno e returno" (o formato de 24/11, com a ida e a volta de cada confronto em seguida, deixava as rodadas 1 e 2, 3 e 4, 5 e 6 IGUAIS). Confere, com o código REAL do
 // index.html (fatiado e executado sem navegador), o gerador de jogos dos campeonatos de 4, 5 e 6 times: quantos jogos, quem enfrenta quem, mandante e visitante equilibrados, as rodadas,
-// quantas vezes um time repete o jogo seguinte (zero em 5 e 6 times e nos grupos; 4 times é o mínimo POSSÍVEL, 2), que o resultado é sempre o mesmo para os mesmos times, e o manual.
+// quantas vezes um time repete o jogo seguinte (zero em 5 e 6 times e nos grupos; 4 times em turno e returno = 5, o MÍNIMO que esse formato permite), que o resultado é sempre o mesmo para
+// os mesmos times, e o manual.
 const fs = require('fs');
 const path = require('path');
 
@@ -42,21 +44,41 @@ check('6 times sem final (sem grupos): 15 jogos, cada par UMA vez, cada time 5 j
 check('6 times sem final: NENHUM time joga duas vezes seguidas', A.countBackToBack(m6) === 0, repeaters(m6));
 check('6 times sem final: nenhum jogo leva grupo nem turno', m6.every(m => m.group === undefined && m.leg === null));
 
-// ══ 3. 4 TIMES: ida e volta, 12 jogos, o MÍNIMO possível de repetições ════════════════════════════════════════════════════
+// ══ 3. 4 TIMES: TURNO E RETURNO, 12 jogos (pedido do dono em 10/12/2026) ══════════════════════════════════════════════════
 const m4 = A.genMatches(T(4), 4);
+const R4 = A.genRoundRobinRounds(T(4));
+const swapG = g => [g[1], g[0]];
+// os confrontos de uma rodada (sem olhar quem é mandante) e quantas rodadas vizinhas, na ordem em que se joga (2 jogos por rodada), têm os MESMOS confrontos
+const roundKeys = games => { const k = []; for (let i = 0; i + 1 < games.length; i += 2) k.push([games[i], games[i + 1]].map(pairKey).sort().join('/')); return k; };
+const equalNeighbours = games => { const k = roundKeys(games); return k.filter((x, i) => i > 0 && x === k[i - 1]).length; };
 check('4 times: 12 jogos; cada par se enfrenta 2 vezes (ida e volta, com mandante e visitante trocados) e cada time joga 6', m4.length === 12 && Object.values(count(m4, pairKey)).every(n => n === 2) && Object.keys(count(m4, pairKey)).length === 6 && Object.values(per(m4, () => 1)).every(n => n === 6) && Object.values(count(m4, m => m.home + '>' + m.away)).every(n => n === 1), count(m4, pairKey));
-check('4 times: 6 rodadas de 2 jogos que não se cruzam (os 4 times jogam em cada rodada); ida (leg 1) e volta (leg 2) saem em seguida, na mesma dupla de confrontos', roundsOf(m4).length === 6 && roundsOf(m4).every(r => new Set(m4.filter(m => m.round === r).flatMap(m => [m.home, m.away])).size === 4) && J(m4.map(m => m.leg)) === J([1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2]) && [0, 2, 4].every(b => { const ida = m4.slice(b * 2, b * 2 + 2), volta = m4.slice(b * 2 + 2, b * 2 + 4); return ida.every(g => volta.some(v => v.home === g.away && v.away === g.home)); }), m4.map(m => m.leg + ':' + m.round));
-check('4 times: 2 repetições em 11 passagens (antes 5) e é o MÍNIMO POSSÍVEL (nenhuma ordem dos 12 jogos faz menos; a busca por todas as ordens deu 2)', A.countBackToBack(m4) === 2, A.countBackToBack(m4));
-check('4 times: as duas repetições são de times DIFERENTES (ninguém repete duas vezes)', new Set(repeaters(m4)).size === 2 && repeaters(m4).length === 2, repeaters(m4));
-// prova do mínimo: força bruta sobre TODAS as ordens dos 12 jogos
-const brute = (() => {
-  const g = m4.map(m => [m.home, m.away]);
-  const used = new Array(12).fill(false);
-  let min = 99;
-  (function go(seq, rep) { if (rep >= min) return; if (seq.length === 12) { min = rep; return; } for (let i = 0; i < 12; i++) { if (used[i]) continue; used[i] = true; go([...seq, g[i]], rep + (seq.length && A.gamesShareTeam(seq[seq.length - 1], g[i]) ? 1 : 0)); used[i] = false; } })([], 0);
-  return min;
+check('4 times: TURNO E RETURNO: os 6 primeiros jogos são o turno (leg 1, rodadas 1 a 3) e os 6 últimos o returno (leg 2, rodadas 1 a 3 de novo), com 2 jogos por rodada que não se cruzam (os 4 times jogam em cada rodada)', J(m4.map(m => m.leg)) === J([1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]) && J(m4.map(m => m.round)) === J([1, 1, 2, 2, 3, 3, 1, 1, 2, 2, 3, 3]) && [1, 2].every(lg => [1, 2, 3].every(r => { const g = m4.filter(m => m.leg === lg && m.round === r); return g.length === 2 && new Set(g.flatMap(m => [m.home, m.away])).size === 4; })), m4.map(m => m.leg + ':' + m.round));
+check('4 times: ids m_1 a m_12 na ordem em que se joga (nenhum repetido)', J(m4.map(m => m.id)) === J(Array.from({ length: 12 }, (_, i) => 'm_' + (i + 1))), m4.map(m => m.id));
+check('4 times: o returno repete o turno NA MESMA ORDEM com mandante e visitante trocados (jogo 7 = jogo 1 ao contrário, jogo 8 = jogo 2 ao contrário...) e as rodadas do turno e do returno são as do rodízio', m4.slice(0, 6).every((g, i) => m4[i + 6].home === g.away && m4[i + 6].away === g.home) && J(m4.slice(0, 6).map(m => [m.home, m.away])) === J(R4.flat()) && m4.slice(0, 6).every(m => !m.played && m.hs === null && m.as === null && m.phase === 'regular'), m4.map(m => m.home + 'x' + m.away));
+check('4 times: as 3 rodadas do turno têm confrontos DIFERENTES entre si e NENHUMA rodada tem os mesmos confrontos da rodada seguinte, na ordem em que se joga (inclusive do fim do turno para o começo do returno); o returno repete as 3 rodadas do turno', new Set(roundKeys(m4).slice(0, 3)).size === 3 && equalNeighbours(m4) === 0 && J(roundKeys(m4).slice(0, 3)) === J(roundKeys(m4).slice(3)), roundKeys(m4));
+// as passagens de um jogo para o seguinte: 6 dentro de uma rodada (i = 1, 3, 5...) e 5 de uma rodada para outra (i = 2, 4, 6...)
+const passagem = i => A.gamesShareTeam([m4[i - 1].home, m4[i - 1].away], [m4[i].home, m4[i].away]);
+const dentro = [1, 3, 5, 7, 9, 11], entre = [2, 4, 6, 8, 10];
+check('4 times: 5 repetições em 11 passagens (as mesmas de antes de 24/11) e TODAS na passagem de uma rodada para a outra; dentro da rodada ninguém repete', A.countBackToBack(m4) === 5 && entre.every(passagem) && !dentro.some(passagem) && repeaters(m4).length === 5, repeaters(m4));
+check('4 times: as 5 repetições se espalham (nenhum time repete mais de 2 vezes: 5 repetições entre 4 times, o melhor possível)', Math.max(...Object.values(count(repeaters(m4), t => t))) === 2 && repeaters(m4).length === 5, count(repeaters(m4), t => t));
+// prova: força bruta sobre as ordens que o turno e o returno permitem (3 rodadas em qualquer ordem e os 2 jogos de cada rodada em qualquer ordem: 48 jeitos por turno, 2304 no total)
+const proof4 = (() => {
+  const legSeqs = flip => A.permutationsOf([0, 1, 2]).flatMap(po => Array.from({ length: 8 }, (_, mask) => po.flatMap((ri, k) => { const gs = R4[ri].map(g => (flip ? swapG(g) : g)); return (mask >> k) & 1 ? [gs[1], gs[0]] : gs; })));
+  const turnos = legSeqs(false), returnos = legSeqs(true);
+  let estrito = 99, solto = 99, n = 0;
+  for (const a of turnos) for (const b of returnos) {
+    n++;
+    const seq = [...a, ...b].map(([home, away]) => ({ home, away }));
+    const rep = A.countBackToBack(seq);
+    solto = Math.min(solto, rep);
+    if (equalNeighbours(seq) === 0) estrito = Math.min(estrito, rep);
+  }
+  return { estrito, solto, n };
 })();
-check('prova: tentando TODAS as ordens possíveis dos 12 jogos de 4 times, o menor número de repetições é 2 (zerar é impossível: cada jogo usa metade dos times)', brute === 2, brute);
+check('prova (todas as 2304 ordens de turno e returno): sem nenhuma rodada igual à seguinte o MENOR número de repetições é 5 (o que o app faz); só deixando a rodada 3 igual à 4 daria 4', proof4.n === 2304 && proof4.estrito === 5 && proof4.solto === 4, proof4);
+// o formato de 24/11 a 10/12 (a ida e a volta de cada par de confrontos em seguida) tinha 2 repetições, mas deixava as rodadas 1 e 2, 3 e 4, 5 e 6 IGUAIS: o motivo da volta ao turno e returno
+const flat4 = R4.flatMap(r => [...r, ...r.map(swapG)]).map(([home, away]) => ({ home, away }));
+check('o formato antigo de 24/11 (ida e volta em seguida) tinha 2 repetições, mas 3 pares de rodadas vizinhas IGUAIS (1 e 2, 3 e 4, 5 e 6): é o que o dono não quis; o turno e returno de agora tem 0 rodadas iguais', A.countBackToBack(flat4) === 2 && equalNeighbours(flat4) === 3 && equalNeighbours(m4) === 0, { flat: equalNeighbours(flat4), turno: equalNeighbours(m4) });
 check('4 times: mandante e visitante ficam equilibrados (3 e 3 por time)', Object.values(per(m4, (m, side) => (side === 'home' ? 1 : 0))).every(n => n === 3), per(m4, (m, side) => (side === 'home' ? 1 : 0)));
 
 // ══ 4. 6 TIMES COM FINAL: dois grupos de 3, ida e volta, grupos alternados ════════════════════════════════════════════════
@@ -73,17 +95,33 @@ check('os grupos só valem para 6 times: com 4 ou 5 times, grupos recebidos por 
 // ══ 5. O MESMO RESULTADO PARA OS MESMOS TIMES, 3 TIMES E CASOS DE BORDA ═══════════════════════════════════════════════════
 check('a mesma entrada dá a mesma ordem (sem sorte: o campeonato é gravado uma vez e o app não precisa reproduzi-lo)', [4, 5, 6].every(n => J(A.genMatches(T(n), n)) === J(A.genMatches(T(n), n))) && J(A.genMatches([...G.A, ...G.B], 6, { groups: G })) === J(A.genMatches([...G.A, ...G.B], 6, { groups: G })));
 check('o 3 times (vira) continua como sempre: 1 jogo, quem descansa no "rest", sem rodada', (() => { const v = A.genMatches(['azul', 'preto', 'amarelo'], 3); return v.length === 1 && v[0].home === 'azul' && v[0].away === 'preto' && v[0].rest === 'amarelo' && v[0].seq === 1 && v[0].round === undefined; })());
-check('com OUTROS times (cores de verdade) a ordem também não repete (5 e 6 times) e os 4 times ficam no mínimo', (() => { const cores = ['azul', 'preto', 'amarelo', 'vermelho', 'verde', 'laranja']; return A.countBackToBack(A.genMatches(cores.slice(0, 5), 5)) === 0 && A.countBackToBack(A.genMatches(cores, 6)) === 0 && A.countBackToBack(A.genMatches(cores.slice(0, 4), 4)) === 2; })());
-check('a antiga ordem repetia: 4 times 5 vezes e 5 times 4 vezes (a prova de que mudou: a mesma conta no turno do rodízio sem reordenar)', (() => { const r4 = A.genRoundRobinRounds(T(4)), r5 = A.genRoundRobinRounds(T(5)); const old4 = [...r4.flat(), ...r4.flat().map(([h, v]) => [v, h])].map(([home, away]) => ({ home, away })); const old5 = r5.flat().map(([home, away]) => ({ home, away })); return A.countBackToBack(old4) === 5 && A.countBackToBack(old5) === 4; })());
+check('com OUTROS times (cores de verdade) a ordem também não repete (5 e 6 times) e os 4 times ficam em turno e returno, no mínimo desse formato (5)', (() => { const cores = ['azul', 'preto', 'amarelo', 'vermelho', 'verde', 'laranja']; const c4 = A.genMatches(cores.slice(0, 4), 4); return A.countBackToBack(A.genMatches(cores.slice(0, 5), 5)) === 0 && A.countBackToBack(A.genMatches(cores, 6)) === 0 && A.countBackToBack(c4) === 5 && equalNeighbours(c4) === 0 && c4.every((m, i) => m.leg === (i < 6 ? 1 : 2)); })());
+check('a antiga ordem dos 5 times repetia 4 vezes (a prova de que mudou: a mesma conta no turno do rodízio sem reordenar) e o 4 times VOLTOU à lista de antes de 24/11 (o turno do rodízio e o returno invertido, jogo a jogo)', (() => { const r5 = A.genRoundRobinRounds(T(5)); const old4 = [...R4.flat(), ...R4.flat().map(([h, v]) => [v, h])].map(([home, away]) => ({ home, away })); const old5 = r5.flat().map(([home, away]) => ({ home, away })); return A.countBackToBack(old5) === 4 && A.countBackToBack(old4) === 5 && J(old4) === J(m4.map(m => ({ home: m.home, away: m.away }))); })());
 
 // ══ 6. A BUSCA ════════════════════════════════════════════════════════════════════════════════════════════════════════════
-check('bestUnitOrder escolhe a ordem e a alternativa sem repetição quando existe: duas unidades que só funcionam em uma ordem', (() => {
-  // unidade 0: [[A,B]] ; unidade 1: [[B,C]] ; unidade 2: [[C,D]] -> ordem 0,2,1 ou 1,... não repete? (A,B)(C,D)(B,C) tem (C,D)->(B,C) repetindo; a ordem (A,B),(C,D) e depois (B,C) repete; a única sem repetição é (B,C),(A,D)...
-  const units = [[[['A', 'B']]], [[['C', 'D']]], [[['A', 'B']], [['B', 'C']]]];
+// `units` = lista de unidades; cada unidade é uma lista de ALTERNATIVAS e cada alternativa uma sequência de jogos [mandante, visitante]; `ord` = a escolha da busca (unidade e alternativa de cada passo)
+const realize = (units, ord) => ord.flatMap(({ u, ai }) => units[u][ai]).map(([home, away]) => ({ home, away }));
+check('bestUnitOrder escolhe a ORDEM sem repetição quando existe: de três jogos (A x B, A x C, D x E) o D x E tem de ficar no meio', (() => {
+  const units = [[[['A', 'B']]], [[['A', 'C']]], [[['D', 'E']]]];
   const ord = A.bestUnitOrder(units);
-  return ord.length === 3 && new Set(ord.map(o => o.u)).size === 3;
+  return ord.length === 3 && new Set(ord.map(o => o.u)).size === 3 && ord[1].u === 2 && A.countBackToBack(realize(units, ord)) === 0;
 })());
-check('sem solução melhor, devolve a de MENOR repetição (aqui 4 times: 2) e nunca trava (limite de passos)', A.countBackToBack(m4) === 2 && A.bestUnitOrder([[[['A', 'B']]]]).length === 1);
+check('bestUnitOrder escolhe também a ALTERNATIVA sem repetição: depois de A x B, a unidade que pode ser A x C ou C x D usa a C x D', (() => {
+  const units = [[[['A', 'B']]], [[['A', 'C']], [['C', 'D']]]];
+  const ord = A.bestUnitOrder(units);
+  return ord.length === 2 && ord.find(o => o.u === 1).ai === 1 && A.countBackToBack(realize(units, ord)) === 0;
+})());
+check('sem ordem perfeita, bestUnitOrder devolve uma ordem COMPLETA de MENOR repetição: três jogos com o time A repetem 2 vezes em qualquer ordem', (() => {
+  const units = [[[['A', 'B']]], [[['A', 'C']]], [[['A', 'D']]]];
+  const ord = A.bestUnitOrder(units);
+  return ord.length === 3 && new Set(ord.map(o => o.u)).size === 3 && A.countBackToBack(realize(units, ord)) === 2;
+})());
+check('bestUnitOrder nunca trava: com 12 unidades que sempre repetem passa do limite de passos em menos de 5 segundos e devolve uma ordem completa, sem unidade repetida', (() => {
+  const units = Array.from({ length: 12 }, (_, i) => [[['A', 'X' + i]]]);
+  const t0 = Date.now();
+  const ord = A.bestUnitOrder(units);
+  return Date.now() - t0 < 5000 && ord.length === 12 && new Set(ord.map(o => o.u)).size === 12 && A.bestUnitOrder([[[['A', 'B']]]]).length === 1;
+})());
 check('permutationsOf: 3 jogos dão 6 ordens, 1 jogo dá 1, 2 jogos dão 2', A.permutationsOf([1, 2, 3]).length === 6 && A.permutationsOf([1]).length === 1 && A.permutationsOf([1, 2]).length === 2);
 check('countBackToBack: lista vazia, 1 jogo ou jogos sem time em comum dão 0; um time em comum conta 1', A.countBackToBack([]) === 0 && A.countBackToBack(null) === 0 && A.countBackToBack([{ home: 'a', away: 'b' }]) === 0 && A.countBackToBack([{ home: 'a', away: 'b' }, { home: 'c', away: 'd' }]) === 0 && A.countBackToBack([{ home: 'a', away: 'b' }, { home: 'c', away: 'a' }]) === 1);
 
@@ -92,7 +130,8 @@ const plain = s => s.replace(/<\/(?:td|th|tr|p|li|div|h3|h2|ul|table)>/gi, ' ').
 const i1 = manual.indexOf('id="ordem-dos-jogos"');
 const sec = i1 < 0 ? '' : plain(manual.slice(i1, manual.indexOf('<h3', i1 + 30)));
 check('manual: subseção "A ordem dos jogos" (id ordem-dos-jogos) na seção 03, antes da "Liga sem final"', i1 > manual.indexOf('id="titulos"') && i1 < manual.indexOf('id="liga-sem-final"'), i1);
-check('manual: explica que o app evita o mesmo time em dois jogos seguidos, em 5 times e em 6 times (zero repetições), nos grupos (jogos alternados), e que com 4 times é impossível zerar (o mínimo é 2 repetições, antes 5)', /evita que o mesmo time jogue duas vezes seguidas/.test(sec) && /5 times/.test(sec) && /6 times/.test(sec) && /alternam/.test(sec) && /4 times/.test(sec) && /impossível/.test(sec) && /2 repetições/.test(sec) && /antes eram 5/.test(sec) && /nenhuma repetição \(antes eram 4\)/.test(sec) && /5 rodadas de 2 jogos/.test(sec) && /5 rodadas de 3 jogos/.test(sec), sec.slice(0, 700));
+check('manual: explica que o app evita o mesmo time em dois jogos seguidos, em 5 times e em 6 times (zero repetições) e nos grupos (jogos alternados), e que com 4 times é turno e returno (Turno 1 com as rodadas 1 a 3, Returno repetindo as 3, nenhuma rodada igual à seguinte), em que é impossível zerar (5 vezes, nas 5 passagens de uma rodada para a outra)', /evita que o mesmo time jogue duas vezes seguidas/.test(sec) && /5 times/.test(sec) && /6 times/.test(sec) && /alternam/.test(sec) && /4 times/.test(sec) && /Turno e returno/.test(sec) && /Turno 1/.test(sec) && /rodadas 1 a 3/.test(sec) && /Returno/.test(sec) && /nenhuma rodada é igual à seguinte/.test(sec) && /impossível/.test(sec) && /5 vezes/.test(sec) && /5 passagens de uma rodada para a outra/.test(sec) && /nenhuma repetição \(antes eram 4\)/.test(sec) && /5 rodadas de 2 jogos/.test(sec) && /5 rodadas de 3 jogos/.test(sec) && !/2 repetições em 12 jogos/.test(sec), sec.slice(0, 900));
+check('manual: conta o formato de 24/11 a 10/12/2026 (a ida e a volta de cada confronto em seguida: 2 repetições, mas as rodadas 1 e 2, 3 e 4, 5 e 6 ficam iguais) e que os campeonatos criados nesse período continuam como foram criados', /E se a ida e a volta de cada confronto saírem em seguida\?/.test(sec) && /as repetições caem para 2/.test(sec) && /as rodadas 1 e 2, 3 e 4, 5 e 6 ficam iguais/.test(sec) && /24\/11\/2026 e 10\/12\/2026/.test(sec) && /voltou ao turno e returno/.test(sec) && /continuam com as rodadas de 1 a 6 numa lista só, como foram criados/.test(sec), sec.slice(-900));
 check('manual: diz que o 3 times (vira) fica como sempre e que o campeonato que já começou mantém a ordem que tinha', /3 times/.test(sec) && /vira/.test(sec) && /já começou|já criado|já estava/.test(sec), sec.slice(-400));
 check('CI: o teste da ordem dos jogos roda (passo "Testes do app (a ordem dos jogos …)" executando test/client-match-order-test.js, sem ": " no nome)', /- name: Testes do app \(a ordem dos jogos[^\n]*\)\n\s+working-directory: functions\n\s+run: node test\/client-match-order-test\.js/.test(ci) && !/name: Testes do app \(a ordem dos jogos[^\n]*: /.test(ci));
 

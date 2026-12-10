@@ -1262,9 +1262,11 @@ function genRoundRobinRounds(teams) {
    seguinte. Agora a ordem é escolhida para o time que acabou de jogar descansar pelo menos um jogo:
      5 times (turno único) e 6 times sem final (pontos corridos): as rodadas do rodízio e os jogos de cada rodada são reordenados (busca) até não sobrar nenhuma repetição;
      6 times com final: dois grupos de 3 em 2 turnos; os jogos dos dois grupos se ALTERNAM (rodada = 1 jogo do grupo A e 1 do B), então ninguém joga duas vezes seguidas;
-     4 times (ida e volta, 12 jogos): zerar é IMPOSSÍVEL (cada jogo usa metade dos times: o único jogo que não repete ninguém é o outro confronto do mesmo par de times, e só
-       existem 3 pares). O mínimo possível é 2 repetições em 11 passagens (a ordem de antes tinha 5): a ida e a volta de cada par de confrontos saem em seguida e só se muda de
-       par duas vezes (e as duas repetições caem em times diferentes). Os jogos dessa forma levam `leg` 1 (ida) e 2 (volta), mas a ordem é a das rodadas, sem "turnos" separados.
+     4 times: TURNO E RETURNO (12 jogos; o dono pediu em 10/12/2026). O turno são as 3 rodadas do rodízio (cada rodada = 2 confrontos que não se cruzam, `leg` 1) e o returno repete as
+       3 rodadas, na mesma ordem, com mandante e visitante trocados (`leg` 2). Zerar é IMPOSSÍVEL e aqui o mínimo são 5 repetições em 11 passagens (as mesmas de antes de 24/11): cada
+       jogo usa metade dos times, então o único jogo que não repete ninguém é o outro confronto da MESMA rodada, e toda passagem de uma rodada para a outra (são 5) repete um time.
+       Dá para baixar para 2 se a ida e a volta de cada par de confrontos saírem em seguida (o formato de 24/11 a 10/12, marca `flatRounds`), mas aí as rodadas 1 e 2, 3 e 4, 5 e 6 ficam
+       IGUAIS (só com mandante e visitante trocados) e o dono preferiu o turno e returno: os campeonatos criados naquele formato continuam como foram criados.
    O 3 times (vira) fica como sempre (quem ganha fica). Campeonato já criado mantém a ordem que tem (os jogos são gravados na criação). */
 const permutationsOf = arr => (arr.length <= 1 ? [arr] : arr.flatMap((x, i) => permutationsOf([...arr.slice(0, i), ...arr.slice(i + 1)]).map(p => [x, ...p])));
 const gamesShareTeam = (g, h) => g[0] === h[0] || g[0] === h[1] || g[1] === h[0] || g[1] === h[1]; // g e h são [mandante, visitante]
@@ -1314,7 +1316,7 @@ function genGroupMatches(groups) {
   }
   return ms;
 }
-// `opts.groups` = { A: [3 times], B: [3 times] } (só 6 times com final). Sem ele: 4 times = ida e volta; 5 times e 6 times sem final = turno único.
+// `opts.groups` = { A: [3 times], B: [3 times] } (só 6 times com final). Sem ele: 4 times = turno e returno; 5 times e 6 times sem final = turno único.
 function genMatches(teams, fmt, opts = {}) {
   const ms = [];
   if (fmt === 3) {
@@ -1325,12 +1327,10 @@ function genMatches(teams, fmt, opts = {}) {
   const rounds = genRoundRobinRounds(teams);
   let n = 0;
   if (fmt === 4) {
-    // 3 blocos (um par de confrontos que não se cruzam): ida (rodada 2b+1) e volta (rodada 2b+2, mandante e visitante trocados) em seguida
-    const rev = r => r.map(([h, a]) => [a, h]);
-    const units = rounds.map(r => [[...r, ...rev(r)]]);
-    bestUnitOrder(units).forEach(({ u, ai }, b) => {
-      units[u][ai].forEach(([h, a], k) => ms.push({ id: `m_${++n}`, home: h, away: a, hs: null, as: null, phase: 'regular', leg: k < 2 ? 1 : 2, round: 2 * b + 1 + (k < 2 ? 0 : 1), played: false }));
-    });
+    // turno e returno: o turno (leg 1) são as 3 rodadas do rodízio e o returno (leg 2) repete as 3, na mesma ordem, com mandante e visitante trocados; a numeração das rodadas recomeça em 1 no returno
+    for (let lg = 1; lg <= 2; lg++) {
+      rounds.forEach((pairs, ri) => pairs.forEach(([h, a]) => ms.push({ id: `m_${++n}`, home: lg === 1 ? h : a, away: lg === 1 ? a : h, hs: null, as: null, phase: 'regular', leg: lg, round: ri + 1, played: false })));
+    }
     return ms;
   }
   const units = rounds.map(permutationsOf);
@@ -4531,8 +4531,6 @@ async function createChampionship(teams, date=today(), groupsArg=null) {
       freeMode: isLeagueFree(),
       ...(finalsEnabled() ? {} : { noFinal: true }),
       ...(groups ? { groups } : {}),
-      // 4 times: os jogos agora saem em rodadas corridas (ida e volta de cada par de confrontos em seguida, sem "Turno 1 / Returno"); campeonato antigo, sem esta marca, mantém os turnos
-      ...(teams.length === 4 ? { flatRounds: true } : {}),
       ...(rosters ? {teamRosters: rosters} : {}),
     });
     st.createPresetTeams = []; st.createRosters = {}; st.playerTeamMap = {}; st.createGroups = null;
@@ -7128,7 +7126,7 @@ function renderChamp(champ, editable=false) {
   }
 
   if (fmt===4 && !champ.flatRounds) {
-    // campeonato de 4 times criado antes da ordem nova: Turno 1 e Returno separados (os jogos novos vêm em rodadas corridas, ver flatRounds)
+    // campeonato de 4 times em turno e returno (o formato de sempre, e o de hoje): Turno 1 e Returno separados, cada um com as rodadas 1 a 3 (só os criados de 24/11 a 10/12/2026 vêm em rodadas corridas, ver flatRounds)
     const leg1Ms=regMs.filter(m=>m.leg===1), leg2Ms=regMs.filter(m=>m.leg===2);
     const leg1Done=leg1Ms.length&&leg1Ms.every(m=>m.played);
     const legs=leg1Done?[2,1]:[1,2];
@@ -7149,7 +7147,7 @@ function renderChamp(champ, editable=false) {
       html+=roundNums.length?renderRounds(legMs,showSwap):legMs.map(m=>matchCard(m,editable,champ.id)).join('');
     }
   }
-  // rodadas corridas (uma lista só, na ordem em que se joga): 5 times, 6 times (grupos ou pontos corridos) e os campeonatos novos de 4 times (ida e volta de cada par de confrontos em seguida)
+  // rodadas corridas (uma lista só, na ordem em que se joga): 5 times, 6 times (grupos ou pontos corridos) e os campeonatos de 4 times criados de 24/11 a 10/12/2026 (flatRounds: ida e volta de cada par de confrontos em seguida)
   if (fmt===5 || fmt===6 || (fmt===4 && champ.flatRounds)) {
     html+=`<div class="sec-lbl">${champ.noFinal?'Pontos Corridos':fmt===4?'Todos Contra Todos':'Fase de Grupos'}</div>`;
     const roundNums=[...new Set(regMs.map(m=>m.round).filter(Boolean))].sort((a,b)=>a-b);

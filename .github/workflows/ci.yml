@@ -299,7 +299,7 @@ jobs:
         working-directory: functions
         run: node test/client-titles-blindagem-test.js
 
-      - name: Testes do app (a ordem dos jogos - ninguém joga duas vezes seguidas em 5 e 6 times e nos grupos, 4 times no mínimo possível de 2 repetições, ida e volta, mandante e visitante equilibrados, a prova por todas as ordens e manual)
+      - name: Testes do app (a ordem dos jogos - ninguém joga duas vezes seguidas em 5 e 6 times e nos grupos, 4 times em turno e returno sem rodadas iguais lado a lado e com 5 repetições, o mínimo desse formato, mandante e visitante equilibrados, a prova por todas as ordens e manual)
         working-directory: functions
         run: node test/client-match-order-test.js
 
